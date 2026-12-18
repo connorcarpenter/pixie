@@ -136,8 +136,8 @@ Banned calls in `core`, `apps`, `port` and `usecase`, checked on the AST
 after resolving the import's local name (aliases and dot imports
 included): `time.Now`, `time.Since`, `time.Until`, `time.Sleep`,
 `time.After`, `time.Tick`, `time.NewTimer`, `time.NewTicker`,
-`time.AfterFunc`. Time, timers and tickers reach use cases through a
-`port.Clock`-independent `port.Time` (`Now()`, `After(d)`, `NewTicker(d)`),
+`time.AfterFunc`. Time, timers and tickers reach use cases through
+`port.Time` (separate from `port.Clock`) (`Now()`, `After(d)`, `NewTicker(d)`),
 with a real adapter and a fake. `math/rand` (any version) is not on any
 allowlist; randomness comes from `core/prng` (§3.2).
 
@@ -784,7 +784,7 @@ protocol (UDP frames and button events) to a fork and replace the
   dies, wins on a tiny board; Desktop launches and resumes).
 - Protocol: builders compared with expected JSON; parsers fed captured
   responses (stats from the real clock in testdata).
-- Adapters: fake AWTRIX and stock clocks (`httptest`), fake FIND_AWTRIX responder
+- Adapters: fake AWTRIX and stock clocks (`httptest`), fake FIND_AWTRIX
   responder on loopback, temp-dir config, button listener tests (token,
   source IP, size limits).
 - Use cases and the runtime: in-memory port fakes, fake time, a slow fake
