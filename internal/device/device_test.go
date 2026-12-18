@@ -193,3 +193,80 @@ func TestStockZone(t *testing.T) {
 		t.Error("UTC+14 accepted")
 	}
 }
+
+// rotationOn reports whether app rotation and all the built-in apps are on.
+func rotationOn(t *testing.T, f *devicetest.Awtrix) bool {
+	t.Helper()
+	on := f.Settings["ATRANS"] == true
+	for _, k := range device.BuiltinApps {
+		if v, ok := f.Settings[k]; ok && v != true {
+			on = false
+		}
+	}
+	return on
+}
+
+func TestStopKeepsOtherOnlyAppAlone(t *testing.T) {
+	f := devicetest.NewAwtrix()
+	defer f.Close()
+	ctx := context.Background()
+	a := device.NewAwtrix(f.Host())
+	device.RebootDelay, device.PollInterval = 0, 0
+	if err := a.ShowApp(ctx, "pixie", []byte("GIF89a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ShowCustom(ctx, "message", map[string]any{"text": "hi"}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StopApp(ctx, "message"); err != nil {
+		t.Fatal(err)
+	}
+	if rotationOn(t, f) {
+		t.Fatal("stopping message turned the built-in apps on while the demo is still the only app")
+	}
+	if err := a.StopApp(ctx, "pixie"); err != nil {
+		t.Fatal(err)
+	}
+	if !rotationOn(t, f) {
+		t.Fatal("stopping the last only app did not turn the built-in apps on")
+	}
+}
+
+func TestStopOfSharedAppLeavesSettingsAlone(t *testing.T) {
+	f := devicetest.NewAwtrix()
+	defer f.Close()
+	ctx := context.Background()
+	a := device.NewAwtrix(f.Host())
+	device.RebootDelay, device.PollInterval = 0, 0
+	f.Settings["TEMP"] = false // the user turned the temperature app off
+	if err := a.ShowCustom(ctx, "message", map[string]any{"text": "hi"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StopApp(ctx, "message"); err != nil {
+		t.Fatal(err)
+	}
+	if f.Settings["TEMP"] != false {
+		t.Fatal("stopping a message that was not the only app turned the temperature app on")
+	}
+}
+
+func TestStopOnClockWithoutManifestTurnsAppsOn(t *testing.T) {
+	f := devicetest.NewAwtrix()
+	defer f.Close()
+	ctx := context.Background()
+	a := device.NewAwtrix(f.Host())
+	device.RebootDelay, device.PollInterval = 0, 0
+	f.Settings["ATRANS"], f.Settings["TIM"] = false, false // an older pixie demo
+	if err := a.ShowCustom(ctx, "message", map[string]any{"text": "hi"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.Settings["TIM"] != false {
+		t.Fatal("a shared message turned on the apps that an older demo turned off")
+	}
+	if err := a.StopApp(ctx, "pixie"); err != nil {
+		t.Fatal(err)
+	}
+	if !rotationOn(t, f) {
+		t.Fatal("stopping an older demo did not turn the built-in apps on")
+	}
+}

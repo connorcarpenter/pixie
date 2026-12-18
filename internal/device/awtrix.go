@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -156,14 +157,15 @@ func appSettings(on bool) map[string]any {
 	return v
 }
 
-// StopApp removes the custom app and its GIF, and turns app rotation and the
-// built-in apps on again.
+// StopApp removes the custom app and its GIF. If the app was the only app
+// (see ShowCustom), and no other pixie app wants to be the only one, it turns
+// app rotation and the built-in apps on again.
 // It does nothing to an app or a GIF that is not there.
 func (a *Awtrix) StopApp(ctx context.Context, name string) error {
 	if _, err := a.do(ctx, http.MethodPost, "/api/custom?name="+url.QueryEscape(name), "application/json", strings.NewReader("")); err != nil {
 		return err
 	}
-	if err := a.PostJSON(ctx, "/api/settings", appSettings(true)); err != nil {
+	if err := a.setOnly(ctx, name, false); err != nil {
 		return err
 	}
 	gif := "/ICONS/" + name + ".gif"
@@ -172,6 +174,79 @@ func (a *Awtrix) StopApp(ctx context.Context, name string) error {
 	}
 	_, err := a.do(ctx, http.MethodDelete, "/edit?path="+url.QueryEscape(gif), "", nil)
 	return err
+}
+
+// ManifestPath is the file on the clock where pixie keeps the names of its
+// apps that turned off app rotation and the built-in apps.
+const ManifestPath = "/pixie.json"
+
+// manifest is the content of ManifestPath.
+type manifest struct {
+	Only []string `json:"only"`
+}
+
+// legacyOnlyApp is the app that older versions of pixie made the only app,
+// before they kept a manifest.
+const legacyOnlyApp = "pixie"
+
+// readManifest reads the manifest. On a clock without one, it starts one from
+// the settings: if app rotation is off, an older pixie demo made itself the
+// only app.
+func (a *Awtrix) readManifest(ctx context.Context) (manifest, bool, error) {
+	var m manifest
+	data, err := a.ReadFile(ctx, ManifestPath)
+	if err == nil {
+		if err := json.Unmarshal(data, &m); err != nil {
+			return m, false, fmt.Errorf("%s: %w", ManifestPath, err)
+		}
+		return m, true, nil
+	}
+	settings, err := a.Settings(ctx)
+	if err != nil {
+		return m, false, err
+	}
+	if settings["ATRANS"] == false {
+		m.Only = []string{legacyOnlyApp}
+	}
+	return m, false, nil
+}
+
+// setOnly adds name to the manifest (only true) or removes it. It turns app
+// rotation and the built-in apps off when an app becomes the only app, and on
+// again when the last such app goes. An app that never was the only app
+// leaves the settings alone.
+func (a *Awtrix) setOnly(ctx context.Context, name string, only bool) error {
+	m, found, err := a.readManifest(ctx)
+	if err != nil {
+		return err
+	}
+	had := slices.Contains(m.Only, name)
+	if only == had && found {
+		return nil
+	}
+	if only && !had {
+		m.Only = append(m.Only, name)
+	}
+	if !only {
+		m.Only = slices.DeleteFunc(m.Only, func(s string) bool { return s == name })
+	}
+	if m.Only == nil {
+		m.Only = []string{}
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if err := a.Upload(ctx, ManifestPath, data); err != nil {
+		return err
+	}
+	switch {
+	case only:
+		return a.PostJSON(ctx, "/api/settings", appSettings(false))
+	case had && len(m.Only) == 0:
+		return a.PostJSON(ctx, "/api/settings", appSettings(true))
+	}
+	return nil
 }
 
 // Reboot restarts the clock and waits until the API answers again.
@@ -243,10 +318,8 @@ func (a *Awtrix) ShowCustom(ctx context.Context, name string, fields map[string]
 	if err := a.PostJSON(ctx, "/api/custom?name="+url.QueryEscape(name), app); err != nil {
 		return err
 	}
-	if only {
-		if err := a.PostJSON(ctx, "/api/settings", appSettings(false)); err != nil {
-			return err
-		}
+	if err := a.setOnly(ctx, name, only); err != nil {
+		return err
 	}
 	if err := a.Reboot(ctx); err != nil {
 		return err
@@ -264,7 +337,7 @@ func (a *Awtrix) ShowApp(ctx context.Context, name string, gif []byte) error {
 	if err := a.PostJSON(ctx, "/api/custom?name="+url.QueryEscape(name), map[string]any{"icon": name, "save": true}); err != nil {
 		return err
 	}
-	if err := a.PostJSON(ctx, "/api/settings", appSettings(false)); err != nil {
+	if err := a.setOnly(ctx, name, true); err != nil {
 		return err
 	}
 	if err := a.Reboot(ctx); err != nil {
