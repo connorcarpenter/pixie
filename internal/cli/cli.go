@@ -1,4 +1,5 @@
-// Package cli defines the pixie commands.
+// Package cli defines the pixie commands: flags, prompts, output and the
+// wiring of adapters into use cases. It is the composition root.
 package cli
 
 import (
@@ -15,59 +16,99 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connorcarpenter/pixie"
-	"github.com/connorcarpenter/pixie/internal/device"
-	"github.com/connorcarpenter/pixie/internal/doctor"
-	"github.com/connorcarpenter/pixie/internal/flash"
-	"github.com/connorcarpenter/pixie/internal/health"
-	"github.com/connorcarpenter/pixie/internal/tz"
+	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp"
+	"github.com/connorcarpenter/pixie/internal/adapter/config"
+	"github.com/connorcarpenter/pixie/internal/adapter/discovery"
+	"github.com/connorcarpenter/pixie/internal/adapter/esptool"
+	"github.com/connorcarpenter/pixie/internal/adapter/stockhttp"
+	"github.com/connorcarpenter/pixie/internal/adapter/sys"
+	"github.com/connorcarpenter/pixie/internal/adapter/systime"
+	"github.com/connorcarpenter/pixie/internal/adapter/timeapi"
+	"github.com/connorcarpenter/pixie/internal/port"
+	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
 )
 
-// App holds what the commands read, write and run, so tests can replace it.
+// App holds the adapters the commands use, so tests can replace them.
 type App struct {
 	In          *bufio.Reader
 	Out         io.Writer
-	Runner      flash.Runner
-	LookPath    func(string) (string, error)
-	Ports       func() []string
-	CanOpen     func(string) bool
-	Identify    func(context.Context, string) (device.Info, error)
-	Scan        func(context.Context) ([]device.Info, error)
 	Interactive bool
-	Zone        func(string) (tz.Zone, error)
-	DoctorEnv   func(host string) doctor.Env
+	Verbose     bool
+
+	Sys     port.SysProbe
+	Flasher port.Flasher
+	Opener  port.ClockOpener
+	Disc    port.Discoverer
+	Config  port.ConfigStore
+	Zones   port.ZoneSource
+	Time    port.Time
+	TimeAPI port.TimeAPI
+
 	OpenBrowser func(url string) error
-	Now         func() time.Time
 	FindTimeout time.Duration
-	FlashPause  time.Duration
-	TimeAPI     func(context.Context) error
-	StockParts  func() []flash.Part
-	AwtrixParts func() []flash.Part
+	StockParts  func() []port.Part
+	AwtrixParts func() []port.Part
 }
 
 // SystemApp returns the App for the real computer.
 func SystemApp() *App {
-	runner := flash.ExecRunner{}
-	return &App{
+	app := &App{
 		In:          bufio.NewReader(os.Stdin),
 		Out:         os.Stdout,
-		Runner:      runner,
-		LookPath:    exec.LookPath,
-		Ports:       flash.FindPorts,
-		CanOpen:     flash.CanOpen,
-		Identify:    device.Identify,
-		Scan:        device.Scan,
 		Interactive: isTerminal(os.Stdin),
-		Zone:        tz.Lookup,
-		DoctorEnv:   doctor.SystemEnv,
+		Sys:         sys.NewProbe(),
+		Flasher:     esptool.NewFlasher(os.Stdout),
+		Opener:      Opener(systime.Time{}, nil),
+		Zones:       sys.SystemZones(),
+		Time:        systime.Time{},
+		TimeAPI:     timeapi.New(),
 		OpenBrowser: func(url string) error { return exec.Command("xdg-open", url).Start() },
-		Now:         time.Now,
 		FindTimeout: 5 * time.Minute,
-		FlashPause:  2 * time.Second,
-		TimeAPI:     health.CheckTimeAPI,
 		StockParts:  pixie.StockParts,
 		AwtrixParts: pixie.AwtrixParts,
 	}
+	app.Disc = discovery.New(app.log())
+	if dir, err := config.DefaultDir(); err == nil {
+		app.Config = config.Store{Dir: dir}
+	} else {
+		app.Config = memConfig{}
+	}
+	return app
 }
+
+// ProbeTimeout is how long a host has to answer as a clock.
+const ProbeTimeout = 3 * time.Second
+
+// Opener returns the ClockOpener that asks a host for AWTRIX 3, then for
+// the stock firmware. tune, if set, adjusts each AWTRIX client (tests
+// shorten the reboot waits).
+func Opener(t port.Time, tune func(*awtrixhttp.Clock)) port.ClockOpener {
+	return port.OpenerFunc(func(ctx context.Context, target port.Target) (port.Clock, error) {
+		a, aerr := awtrixhttp.Probe(ctx, target.Host, ProbeTimeout)
+		if aerr == nil {
+			if tune != nil {
+				tune(a)
+			}
+			return a, nil
+		}
+		s, serr := stockhttp.Probe(ctx, target.Host, ProbeTimeout)
+		if serr == nil {
+			s.Now = t.Now
+			return s, nil
+		}
+		if errors.Is(serr, stockhttp.ErrNotStock) {
+			return nil, fmt.Errorf("%s: %w", target.Host, port.ErrNotClock)
+		}
+		return nil, aerr
+	})
+}
+
+// memConfig is the config when there is no config directory: nothing is
+// remembered.
+type memConfig struct{}
+
+func (memConfig) Load() (port.Config, error)            { return port.Config{}, nil }
+func (memConfig) Update(func(*port.Config) error) error { return nil }
 
 // NewRoot returns the pixie root command with all subcommands.
 func NewRoot(app *App) *cobra.Command {
@@ -78,6 +119,7 @@ func NewRoot(app *App) *cobra.Command {
 			"Wi-Fi and time setup, and shows scrolling GIF scenes on it.",
 		SilenceUsage: true,
 	}
+	root.PersistentFlags().BoolVarP(&app.Verbose, "verbose", "v", false, "print what pixie does on the network")
 	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), messageCmd(app), doctorCmd(app), deviceCmd(app))
 	return root
 }
@@ -97,98 +139,85 @@ func (a *App) ask(prompt string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// errInput marks a failed answer to a prompt, which a retry cannot fix.
-var errInput = errors.New("no answer")
-
 // isTerminal reports whether f is a terminal, so pixie can ask questions.
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
-// describe returns one line about a clock for lists and messages.
-func describe(c device.Info) string {
-	name := c.Name
-	if name == "" {
-		name = "-"
+// appLog prints debug lines when --verbose is on.
+type appLog struct{ a *App }
+
+func (l appLog) Logf(level port.Level, format string, args ...any) {
+	if level == port.Debug && !l.a.Verbose {
+		return
 	}
-	return fmt.Sprintf("%-15s  %-7s %-8s %s", c.Host, c.Kind, c.Version, name)
+	l.a.printf(format+"\n", args...)
 }
 
-// chooseClock returns the clock at host, or searches the network. If it finds
-// more than one clock with the wanted firmware (any firmware if want is
-// empty), it asks which one to use.
-func (a *App) chooseClock(ctx context.Context, host string, want device.Kind) (device.Info, error) {
-	if host != "" {
-		info, err := a.Identify(ctx, host)
-		if err == nil && want != "" && info.Kind != want {
-			err = fmt.Errorf("the clock at %s runs %s firmware, not %s", info.Host, info.Kind, want)
-		}
-		return info, err
+func (a *App) log() port.Log { return appLog{a} }
+
+// resolver returns the clock resolver of the app.
+func (a *App) resolver() clocks.Resolver {
+	r := clocks.Resolver{Opener: a.Opener, Disc: a.Disc, Config: a.Config, Log: a.log()}
+	if a.Interactive {
+		r.Choose = a.chooseClock
 	}
-	all, err := a.Scan(ctx)
-	if err != nil {
-		return device.Info{}, err
-	}
-	var found []device.Info
-	for _, c := range all {
-		if want == "" || c.Kind == want {
-			found = append(found, c)
-		}
-	}
-	switch {
-	case len(found) == 0 && len(all) > 0:
-		return device.Info{}, fmt.Errorf("no clock with %s firmware found; found: %s", want, all[0].Host)
-	case len(found) == 0:
-		return device.Info{}, errors.New("no clock found on the local network; give its address with --ip")
-	case len(found) == 1:
-		return found[0], nil
-	}
-	var list strings.Builder
+	return r
+}
+
+// chooseClock asks which of several clocks to use.
+func (a *App) chooseClock(found []port.ClockInfo) (int, error) {
+	a.printf("More than one clock found:\n")
 	for i, c := range found {
-		fmt.Fprintf(&list, "  %d) %s\n", i+1, describe(c))
+		a.printf("  %d) %s\n", i+1, clocks.Describe(c))
 	}
-	if !a.Interactive {
-		return device.Info{}, fmt.Errorf("%w: more than one clock found; choose one with --ip:\n%s", errInput, list.String())
-	}
-	a.printf("More than one clock found:\n%s", list.String())
 	for {
 		answer, err := a.ask(fmt.Sprintf("Choose a clock [1-%d]: ", len(found)))
 		if err != nil {
-			return device.Info{}, fmt.Errorf("%w: %v", errInput, err)
+			return 0, err
 		}
 		var n int
 		if _, err := fmt.Sscan(answer, &n); err == nil && n >= 1 && n <= len(found) {
-			return found[n-1], nil
+			return n - 1, nil
 		}
 		a.printf("Type a number from 1 to %d.\n", len(found))
 	}
 }
 
-// waitForClock searches for the clock until it answers with the wanted firmware or the find timeout ends.
-func (a *App) waitForClock(ctx context.Context, host string, want device.Kind) (device.Info, error) {
-	ctx, cancel := context.WithTimeout(ctx, a.FindTimeout)
-	defer cancel()
-	a.printf("Searching for the clock on the network...\n")
-	var lastErr error
-	for {
-		info, err := a.chooseClock(ctx, host, want)
-		// Keep the most useful error: an attempt cut short by the
-		// deadline says less than an earlier answer from the clock.
-		if err != nil && (lastErr == nil || ctx.Err() == nil) {
-			lastErr = err
-		}
-		if err == nil {
-			a.printf("Using %s firmware %s at %s.\n", info.Kind, info.Version, info.Host)
-			return info, nil
-		}
-		if errors.Is(err, errInput) {
-			return device.Info{}, err
-		}
-		select {
-		case <-ctx.Done():
-			return device.Info{}, fmt.Errorf("clock not found: %w", lastErr)
-		case <-time.After(device.PollInterval):
-		}
+// target is the --ip and --clock flags of a command.
+type target struct{ host, clock string }
+
+func (t *target) flags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&t.host, "ip", "", "address of the clock (default: the remembered clock, or search the local network)")
+	cmd.Flags().StringVar(&t.clock, "clock", "", "name of a remembered clock")
+}
+
+func (t target) request(want port.Kind) clocks.Request {
+	return clocks.Request{Host: t.host, Clock: t.clock, Want: want}
+}
+
+// withClock finds the clock, runs fn, and after fn succeeds remembers
+// the clock as the default.
+func (a *App) withClock(ctx context.Context, t target, want port.Kind, fn func(clocks.Found) error) error {
+	r := a.resolver()
+	f, err := r.Resolve(ctx, t.request(want))
+	if err != nil {
+		return err
 	}
+	if err := fn(f); err != nil {
+		return err
+	}
+	if err := r.Commit(f); err != nil {
+		a.log().Logf(port.Warn, "warning: could not remember the clock: %v", err)
+	}
+	return nil
+}
+
+// needs names the clock and the fix when a command needs AWTRIX 3.
+func needs(cmd string, info port.ClockInfo, err error) error {
+	if err == nil || info.Kind == port.KindAwtrix {
+		return err
+	}
+	return fmt.Errorf("%s needs AWTRIX 3, but the clock at %s runs %s firmware; run: pixie flash --awtrix3", cmd, info.Host, info.Kind)
 }

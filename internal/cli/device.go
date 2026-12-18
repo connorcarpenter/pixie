@@ -3,8 +3,9 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/connorcarpenter/pixie/internal/doctor"
-	"github.com/connorcarpenter/pixie/internal/health"
+	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
+	"github.com/connorcarpenter/pixie/internal/usecase/doctor"
+	"github.com/connorcarpenter/pixie/internal/usecase/health"
 )
 
 // deviceCmd returns the device command group, with commands that read the clock on the network.
@@ -13,7 +14,10 @@ func deviceCmd(app *App) *cobra.Command {
 		Use:   "device",
 		Short: "Read the state of the clock on the network",
 	}
-	var host, zone string
+	var (
+		t    target
+		zone string
+	)
 	healthCmd := &cobra.Command{
 		Use:   "health",
 		Short: "Check the clock: firmware, Wi-Fi, battery, and time settings",
@@ -25,22 +29,20 @@ func deviceCmd(app *App) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			z, err := app.Zone(zone)
+			z, err := app.Zones.Lookup(zone)
 			if err != nil {
 				return err
 			}
-			info, err := app.chooseClock(ctx, host, "")
-			if err != nil {
-				return err
-			}
-			results, err := health.Check(ctx, info, health.Env{Zone: z, Now: app.Now(), TimeAPI: app.TimeAPI})
-			if err != nil {
-				return err
-			}
-			return doctor.Print(app.Out, results)
+			return app.withClock(ctx, t, "", func(f clocks.Found) error {
+				results, err := health.Check(ctx, f.Clock, z, app.Time.Now(), app.TimeAPI)
+				if err != nil {
+					return err
+				}
+				return doctor.Report(app.printf, results)
+			})
 		},
 	}
-	healthCmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	t.flags(healthCmd)
 	healthCmd.Flags().StringVar(&zone, "tz", "", "expected IANA time zone (default: the zone of this computer)")
 	cmd.AddCommand(healthCmd)
 	return cmd

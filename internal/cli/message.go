@@ -7,16 +7,18 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connorcarpenter/pixie"
-	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/port"
+	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
+	"github.com/connorcarpenter/pixie/internal/usecase/show"
 )
 
 // MessageApp is the AWTRIX 3 custom app that shows the message text.
-const MessageApp = "message"
+const MessageApp = show.MessageApp
 
 // messageCmd returns the message command, which scrolls text on the clock.
 func messageCmd(app *App) *cobra.Command {
 	var (
-		host    string
+		t       target
 		color   string
 		effect  string
 		overlay string
@@ -44,50 +46,32 @@ func messageCmd(app *App) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			info, err := app.chooseClock(ctx, host, "")
-			if err != nil {
-				return err
-			}
-			if info.Kind != device.KindAwtrix {
-				return fmt.Errorf("message needs AWTRIX 3, but the clock at %s runs %s firmware; run: pixie flash --awtrix3", info.Host, info.Kind)
-			}
-			fields := map[string]any{
-				"text":        args[0],
-				"pushIcon":    0,
-				"repeat":      2,
-				"scrollSpeed": speed,
-			}
-			if keep {
-				fields["textCase"] = 2
-			}
 			if rainbow && color != "" {
 				return fmt.Errorf("give --rainbow or --color, not both")
-			}
-			if color != "" {
-				fields["color"] = color
-			}
-			if rainbow {
-				fields["rainbow"] = true
-			}
-			if effect != "" {
-				fields["effect"] = effect
-			}
-			if overlay != "" {
-				fields["overlay"] = overlay
 			}
 			iconData, err := loadIcon(icon)
 			if err != nil {
 				return err
 			}
-			app.printf("Saving the message on %s and restarting the clock...\n", info.Host)
-			if err := device.NewAwtrix(info.Host).ShowCustom(ctx, MessageApp, fields, iconData, only); err != nil {
-				return err
+			spec := port.AppSpec{
+				Name: MessageApp,
+				Text: args[0],
+				Style: port.Style{Color: color, Rainbow: rainbow, Effect: effect, Overlay: overlay,
+					ScrollSpeed: speed, KeepCase: keep, Repeat: 2},
+				Icon: iconData,
+				Only: only,
 			}
-			app.printf("The clock shows %q now.\n", args[0])
-			return nil
+			return app.withClock(ctx, t, "", func(f clocks.Found) error {
+				app.printf("Saving the message on %s...\n", f.Info.Host)
+				if err := needs("message", f.Info, show.App(ctx, f.Clock, spec)); err != nil {
+					return err
+				}
+				app.printf("The clock shows %q now.\n", args[0])
+				return nil
+			})
 		},
 	}
-	cmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	t.flags(cmd)
 	cmd.Flags().StringVar(&color, "color", "", "text color, for example #FF69B4 (default: the clock's text color)")
 	cmd.Flags().StringVar(&effect, "effect", "", "background effect, for example TwinklingStars")
 	cmd.Flags().StringVar(&overlay, "overlay", "", "weather overlay, for example snow")
@@ -102,25 +86,23 @@ func messageCmd(app *App) *cobra.Command {
 
 // messageStopCmd returns the message stop command, which removes the message app.
 func messageStopCmd(app *App) *cobra.Command {
-	var host string
+	var t target
 	cmd := &cobra.Command{
 		Use:   "stop",
 		Short: "Remove the message from the clock and turn the built-in apps and app rotation on again",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			info, err := app.chooseClock(ctx, host, device.KindAwtrix)
-			if err != nil {
-				return err
-			}
-			if err := device.NewAwtrix(info.Host).StopApp(ctx, MessageApp); err != nil {
-				return err
-			}
-			app.printf("Removed the message from the clock at %s.\n", info.Host)
-			return nil
+			return app.withClock(ctx, t, port.KindAwtrix, func(f clocks.Found) error {
+				if err := show.Stop(ctx, f.Clock, MessageApp); err != nil {
+					return err
+				}
+				app.printf("Removed the message from the clock at %s.\n", f.Info.Host)
+				return nil
+			})
 		},
 	}
-	cmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	t.flags(cmd)
 	return cmd
 }
 

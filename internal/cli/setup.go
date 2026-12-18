@@ -3,27 +3,16 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp"
+	"github.com/connorcarpenter/pixie/internal/port"
+	"github.com/connorcarpenter/pixie/internal/usecase/setup"
 )
-
-// awtrixPreset is the display setup that setup --awtrix3 writes: 12-hour
-// time next to the calendar icon, US dates, Fahrenheit, weeks start on Sunday.
-var awtrixPreset = map[string]any{
-	"TMODE":   1,
-	"TFORMAT": "%l:%M",
-	"DFORMAT": "%m/%d/%y",
-	"CEL":     false,
-	"SOM":     false,
-}
-
-// NTPServer is the time server that setup --awtrix3 writes.
-const NTPServer = "pool.ntp.org"
 
 // setupCmd returns the setup command, which walks through Wi-Fi, time zone and display setup.
 func setupCmd(app *App) *cobra.Command {
 	var (
 		awtrix bool
-		host   string
+		t      target
 		zone   string
 	)
 	cmd := &cobra.Command{
@@ -36,11 +25,13 @@ func setupCmd(app *App) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			z, err := app.Zone(zone)
+			z, err := app.Zones.Lookup(zone)
 			if err != nil {
 				return err
 			}
+			want := port.KindStock
 			if awtrix {
+				want = port.KindAwtrix
 				app.printf("1. On your phone, connect to the Wi-Fi network awtrix_XXXXXX (password 12345678).\n")
 			} else {
 				app.printf("1. On your phone, connect to the open Wi-Fi network U-CLOCK.\n")
@@ -51,52 +42,35 @@ func setupCmd(app *App) *cobra.Command {
 			if _, err := app.ask("Press Enter when the clock shows its IP address. "); err != nil {
 				return err
 			}
-			if !awtrix {
-				info, err := app.waitForClock(ctx, host, device.KindStock)
-				if err != nil {
-					return err
-				}
-				offset := z.OffsetSeconds(app.Now())
-				zoneValue, err := device.StockZone(offset)
-				if err != nil {
-					return err
-				}
-				err = device.NewStock(info.Host).SaveSettings(ctx, map[string]string{
-					"timezone":         zoneValue,
-					"timeStyle":        "0",
-					"dateFormat":       "0",
-					"isSundayFirstday": "0",
-				})
-				if err != nil {
-					return err
-				}
-				app.printf("Set the time zone to UTC%+d:%02d (%s), HH:mm time, MM/DD dates, Sunday first.\n", offset/3600, max(offset%3600, -(offset%3600))/60, z.Name)
-				app.printf("CAUTION: The stock firmware has a fixed UTC offset. Run pixie setup again when daylight saving time starts or ends.\n")
-				app.printf("CAUTION: The stock firmware gets the time from worldtimeapi.org. If that service is down, the clock shows the wrong time.\n")
-				return nil
-			}
-			info, err := app.waitForClock(ctx, host, device.KindAwtrix)
+			w := setup.Waiter{Clocks: app.resolver(), Time: app.Time, Timeout: app.FindTimeout}
+			app.printf("Searching for the clock on the network...\n")
+			f, err := w.Wait(ctx, t.request(want))
 			if err != nil {
 				return err
 			}
-			a := device.NewAwtrix(info.Host)
-			if err := a.SetTime(ctx, z.POSIX, NTPServer); err != nil {
-				return err
+			info := f.Info
+			app.printf("Using %s firmware %s at %s.\n", info.Kind, info.Version, info.Host)
+			if !awtrix {
+				if err := setup.Configure(ctx, f.Clock, z); err != nil {
+					return err
+				}
+				offset := z.OffsetSeconds(app.Time.Now())
+				app.printf("Set the time zone to UTC%+d:%02d (%s), HH:mm time, MM/DD dates, Sunday first.\n", offset/3600, max(offset%3600, -(offset%3600))/60, z.Name)
+				app.printf("CAUTION: The stock firmware has a fixed UTC offset. Run pixie setup again when daylight saving time starts or ends.\n")
+				app.printf("CAUTION: The stock firmware gets the time from worldtimeapi.org. If that service is down, the clock shows the wrong time.\n")
+				return app.resolver().Commit(f)
 			}
-			app.printf("Set the time zone to %s (%s) and the time server to %s. Restarting the clock...\n", z.Name, z.POSIX, NTPServer)
-			if err := a.Reboot(ctx); err != nil {
-				return err
-			}
-			if err := a.PostJSON(ctx, "/api/settings", awtrixPreset); err != nil {
+			app.printf("Setting the time zone to %s (%s) and the time server to %s. Restarting the clock...\n", z.Name, z.POSIX, awtrixhttp.NTPServer)
+			if err := setup.Configure(ctx, f.Clock, z); err != nil {
 				return err
 			}
 			app.printf("Set 12-hour time, MM/DD/YY dates, Fahrenheit, and Sunday as the first day of the week.\n")
-			app.printf("The clock is ready at %s. Try: pixie demo gifs/robot-coke.gif --ip %s\n", info.Host, info.Host)
-			return nil
+			app.printf("The clock is ready at %s. Try: pixie demo gifs/robot-coke.gif\n", info.Host)
+			return app.resolver().Commit(f)
 		},
 	}
 	cmd.Flags().BoolVar(&awtrix, "awtrix3", false, "set up AWTRIX 3 instead of the stock firmware")
-	cmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	t.flags(cmd)
 	cmd.Flags().StringVar(&zone, "tz", "", "IANA time zone, for example America/Denver (default: this computer)")
 	return cmd
 }

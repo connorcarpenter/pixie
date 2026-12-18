@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp/awtrixtest"
 	"github.com/connorcarpenter/pixie/internal/core/scene"
-	"github.com/connorcarpenter/pixie/internal/device/devicetest"
 )
 
 func buildPixie(t *testing.T) string {
@@ -39,7 +39,7 @@ func TestBinaryDemoShowsNamedSceneOnClock(t *testing.T) {
 		t.Skip("waits for the clock reboot delay")
 	}
 	bin := buildPixie(t)
-	f := devicetest.NewAwtrix()
+	f := awtrixtest.NewAwtrix()
 	defer f.Close()
 	gif := filepath.Join(t.TempDir(), "robot.gif")
 	data, err := scene.RobotCoke().Encode(mustArt(t))
@@ -51,7 +51,15 @@ func TestBinaryDemoShowsNamedSceneOnClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	s, ok, _ := scene.Saved(f.Files["/ICONS/pixie.gif"])
+	var shown []byte
+	f.Lock()
+	for name, data := range f.Files {
+		if strings.HasPrefix(name, "/ICONS/pixie-") {
+			shown = data
+		}
+	}
+	f.Unlock()
+	s, ok, _ := scene.Saved(shown)
 	if !ok || s.Name != "Katie" || f.App != "pixie" {
 		t.Errorf("scene=%+v app=%s\n%s", s, f.App, out)
 	}

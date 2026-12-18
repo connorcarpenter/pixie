@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -9,19 +8,21 @@ import (
 
 	"github.com/connorcarpenter/pixie"
 	"github.com/connorcarpenter/pixie/internal/core/scene"
-	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/port"
 	"github.com/connorcarpenter/pixie/internal/preview"
+	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
+	"github.com/connorcarpenter/pixie/internal/usecase/show"
 )
 
 // AppName is the AWTRIX 3 custom app that shows the demo GIF.
-const AppName = "pixie"
+const AppName = show.DemoApp
 
 // demoCmd returns the demo command, which shows a GIF on the clock or in the browser emulator.
 func demoCmd(app *App) *cobra.Command {
 	var (
 		name    string
-		show    bool
-		host    string
+		browser bool
+		t       target
 		introMS int
 	)
 	cmd := &cobra.Command{
@@ -58,7 +59,7 @@ func demoCmd(app *App) *cobra.Command {
 					return err
 				}
 			}
-			if show {
+			if browser {
 				page, err := preview.Decode(data, filepath.Base(args[0]))
 				if err != nil {
 					return err
@@ -70,24 +71,19 @@ func demoCmd(app *App) *cobra.Command {
 					}
 				})
 			}
-			info, err := app.chooseClock(ctx, host, "")
-			if err != nil {
-				return err
-			}
-			if info.Kind != device.KindAwtrix {
-				return fmt.Errorf("demo needs AWTRIX 3, but the clock at %s runs %s firmware; run: pixie flash --awtrix3", info.Host, info.Kind)
-			}
-			app.printf("Uploading %d bytes to %s and restarting the clock...\n", len(data), info.Host)
-			if err := device.NewAwtrix(info.Host).ShowApp(ctx, AppName, data); err != nil {
-				return err
-			}
-			app.printf("The clock shows %s now, with no app rotation.\n", filepath.Base(args[0]))
-			return nil
+			return app.withClock(ctx, t, "", func(f clocks.Found) error {
+				app.printf("Uploading %d bytes to %s...\n", len(data), f.Info.Host)
+				if err := needs("demo", f.Info, show.Demo(ctx, f.Clock, data)); err != nil {
+					return err
+				}
+				app.printf("The clock shows %s now, with no app rotation.\n", filepath.Base(args[0]))
+				return nil
+			})
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "person's name to put in the text")
-	cmd.Flags().BoolVar(&show, "preview", false, "show the GIF in the browser emulator instead of on the clock")
-	cmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	cmd.Flags().BoolVar(&browser, "preview", false, "show the GIF in the browser emulator instead of on the clock")
+	t.flags(cmd)
 	cmd.Flags().IntVar(&introMS, "intro-delay", 60, "frame delay in ms of the name line for GIFs that pixie did not make")
 	cmd.AddCommand(demoStopCmd(app))
 	return cmd
@@ -95,7 +91,7 @@ func demoCmd(app *App) *cobra.Command {
 
 // demoStopCmd returns the demo stop command, which removes the demo app and turns app rotation on again.
 func demoStopCmd(app *App) *cobra.Command {
-	var host string
+	var t target
 	cmd := &cobra.Command{
 		Use:     "stop",
 		Short:   "Remove the demo from the clock and turn the built-in apps and app rotation on again",
@@ -103,17 +99,15 @@ func demoStopCmd(app *App) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			info, err := app.chooseClock(ctx, host, device.KindAwtrix)
-			if err != nil {
-				return err
-			}
-			if err := device.NewAwtrix(info.Host).StopApp(ctx, AppName); err != nil {
-				return err
-			}
-			app.printf("Removed the demo from the clock at %s. The built-in apps are on, and the clock rotates its apps again.\n", info.Host)
-			return nil
+			return app.withClock(ctx, t, port.KindAwtrix, func(f clocks.Found) error {
+				if err := show.Stop(ctx, f.Clock, AppName); err != nil {
+					return err
+				}
+				app.printf("Removed the demo from the clock at %s. The built-in apps are on, and the clock rotates its apps again.\n", f.Info.Host)
+				return nil
+			})
 		},
 	}
-	cmd.Flags().StringVar(&host, "ip", "", "address of the clock (default: search the local network)")
+	t.flags(cmd)
 	return cmd
 }

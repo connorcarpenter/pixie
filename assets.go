@@ -10,7 +10,7 @@ import (
 	"github.com/connorcarpenter/pixie/internal/core/gifcodec"
 	"github.com/connorcarpenter/pixie/internal/core/scene"
 	"github.com/connorcarpenter/pixie/internal/core/sprite"
-	"github.com/connorcarpenter/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie/internal/port"
 )
 
 //go:embed assets/scenes/*.pix assets/icons/*.pix
@@ -78,20 +78,20 @@ const AwtrixVersion = "0.98"
 const StockVersion = "1.7.6"
 
 // StockParts returns the full-flash image of the stock firmware, without Wi-Fi credentials.
-func StockParts() []flash.Part {
-	return []flash.Part{{Offset: 0, Name: "tc001-stock.bin", Data: stockImage}}
+func StockParts() []port.Part {
+	return []port.Part{{Offset: 0, Name: "tc001-stock.bin", Data: stockImage}}
 }
 
 // AwtrixParts returns the AWTRIX 3 images at the offsets of its flasher
 // manifest, then blanks for the nvs partition (Wi-Fi settings) and the first
 // two LittleFS blocks, so AWTRIX starts in setup mode and formats its files.
-func AwtrixParts() []flash.Part {
-	return []flash.Part{
+func AwtrixParts() []port.Part {
+	return []port.Part{
 		{Offset: 0x1000, Name: "bootloader.bin", Data: awtrixBootloader},
 		{Offset: 0x8000, Name: "partitions.bin", Data: awtrixPartitions},
 		{Offset: 0xe000, Name: "boot_app0.bin", Data: awtrixBootApp0},
 		{Offset: 0x10000, Name: "awtrix3.bin", Data: awtrixApp},
-		flash.Blank("nvs-blank.bin", 0x9000, 0x5000),
-		flash.Blank("littlefs-blank.bin", 0x290000, 0x2000),
+		port.Blank("nvs-blank.bin", 0x9000, 0x5000),
+		port.Blank("littlefs-blank.bin", 0x290000, 0x2000),
 	}
 }

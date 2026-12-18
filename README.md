@@ -124,5 +124,5 @@ go test ./...          # all tests, about 10 seconds
 go test -short ./...   # skips the end-to-end test that waits for a fake reboot
 ```
 
-The tests use fake clocks (`internal/device/devicetest`) and a fake `esptool`
+The tests use fake clocks (`internal/adapter/awtrixhttp/awtrixtest`, `internal/adapter/stockhttp/stocktest`), the fakes in `internal/port/porttest`, and a fake `esptool`
 runner. They do not touch a real clock.
