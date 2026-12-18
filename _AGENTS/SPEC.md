@@ -1,6 +1,6 @@
 # pixie: architecture spec
 
-Status: draft, revision 3 (after review round 2). Owner: Connor.
+Status: draft, revision 4 (after review round 3). Owner: Connor.
 Date: 2026-12-17.
 
 This spec describes how `pixie` is restructured into hexagonal (ports and
@@ -38,22 +38,26 @@ code that depends on them is merged.
 
 | # | Fact | Source |
 |---|---|---|
-| F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:152–210 |
-| F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). Limits are ArduinoJson memory pools, not text sizes: `/api/notify` parses into a 6144-byte pool (too large → HTTP 500 `ErrorParsingJson`), and the draw string is re-parsed into an 8192-byte pool on every rendered frame. Each array element costs ~16 bytes of pool, so one full-frame `db` (256 colors) needs ~4.2 KB. | src/DisplayManager.cpp:756–762, 2342; src/ServerManager.cpp:110–117 |
+| F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:152–210, 320–322 |
+| F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). Limits are ArduinoJson memory pools, not text sizes: `/api/notify` parses into a 6144-byte pool (too large → HTTP 500 `ErrorParsingJson`), and the draw string is re-parsed into an 8192-byte pool on every rendered frame. Each array element costs about 16 bytes of pool (estimate for 32-bit ArduinoJson 6, pinned by H5), so one full-frame `db` (256 colors) needs ~4.2 KB. | src/DisplayManager.cpp:756–762, 2342; src/Overlays.cpp:172–175; src/ServerManager.cpp:109–116 |
 | F3 | `POST /api/notify` accepts `draw`, `duration` (s), `hold`, `rtttl`, `sound`, `stack`. With `stack: false` the new notification replaces `notifications[0]` and its start time is reset to now. Without `hold`, a notification expires `duration` seconds after its start time and the clock returns to its apps. | src/DisplayManager.cpp:765–1025 |
-| F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`. | live clock, src/DisplayManager.cpp:1006 |
+| F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`. | live clock, src/DisplayManager.cpp:1636–1670 (`getStats`) |
 | F5 | Buttons: when `BUTTON_CALLBACK` is non-empty and the settings menu is closed, every press **and** release is sent as a synchronous `HTTPClient.POST` (`button=left|middle|right&state=0|1`) from the main loop; the clock does nothing else meanwhile. How long it blocks when the host is unreachable is not in the vendored source. **(hw, H4)** | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:455–470 |
 | F6 | `/dev.json` holds boot-time options, including `button_callback`; it does not exist by default and is read at boot only. The code that loads it (`Globals.cpp`) is not vendored, so this rests on the docs. **(hw, H4)** | docs/dev.md:3–41 |
 | F7 | `BLOCKN` (in `/api/settings`, persisted to flash) stops the buttons from acting on the clock: no app navigation, no notification dismiss, no menu (long Select), no display off (double Select). Callbacks are still sent. | src/PeripheryManager.cpp:132–230, src/DisplayManager.cpp:2038,2128 |
 | F8 | Without `BLOCKN`, Select dismisses the current notification, long Select opens the settings menu, double Select turns the display off. | src/DisplayManager.cpp:1388–1412, src/PeripheryManager.cpp:188–230 |
 | F9 | `POST /api/rtttl` plays an RTTTL string; `POST /api/sound` plays a saved melody. | docs/api.md:81–92 |
-| F10 | `ATRANS` plus `TIM`, `DAT`, `HUM`, `TEMP`, `BAT` turn app rotation and the built-in apps on or off. | docs/api.md |
+| F10 | `ATRANS` plus `TIM`, `DAT`, `HUM`, `TEMP`, `BAT` turn app rotation and the built-in apps on or off; the docs say the built-in app toggles need a reboot. | docs/api.md:386, 401–405 |
 | F11 | Custom app `lifetime` is checked only when a transition to the next app finishes, so it never fires while rotation is off. | src/DisplayManager.cpp:1247 |
 | F12 | Discovery: the clock answers a UDP datagram `FIND_AWTRIX` sent to port 4210 with a datagram to the sender's IP on port 4211, containing `HOSTNAME` (or `HOSTNAME:PORT` if the web port is not 80). Not in AP mode. (It also does mDNS, which pixie does not use.) | src/ServerManager.cpp:21, 280–309 |
-| F13 | A new GIF under an existing icon file name is not picked up until reboot. | existing pixie behaviour (reason `demo` reboots) |
+| F13 | A new GIF under an existing icon file name is not picked up until reboot. | existing pixie behaviour (reason `demo` reboots) **(hw, H3)** |
 | F14 | Full 32×8 `db` frame pushes via `POST /api/custom`, sequential: 40 frames in 4.68 s = 8.6 fps average (117 ms per request), worst single request 868 ms. | live clock, 2026-12-17, −66 dBm |
 | F15 | The ESP32 web server (Arduino `WebServer`, served from the main loop via `mws.run()`) handles one request at a time. Whether it keeps connections alive is not in the vendored source; pixie assumes it does not. | lib/webserver/esp-fs-webserver.h:32, src/ServerManager.cpp:282 |
 | F16 | A notification's `rtttl`/`sound` plays at its first render only if nothing is playing; it is marked played either way. A `stack:false` replacement does not stop a playing sound. So a sound attached to a frame can be lost. | src/Overlays.cpp:346–361, src/DisplayManager.cpp:1015–1022 |
+| F18 | When a notification expires, the firmware stops any playing sound, and moves to the next app only if `ATRANS` is on (otherwise it stays on the app it was showing). `POST /api/notify/dismiss` removes the current one. | src/Overlays.cpp:57–70, src/ServerManager.cpp:136 |
+| F19 | With the matrix off (`MATRIX_OFF`), a notification shows only if it has `wakeup: true`, which turns the matrix on. | src/DisplayManager.cpp:69–75, 826; src/Overlays.cpp:50 |
+| F20 | Button callbacks are form-encoded; with `ROTATE_SCREEN` on, the firmware swaps the `left`/`right` names. | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:457–462 |
+| F21 | Every `POST /api/settings` calls `saveSettings()` (flash write). | src/DisplayManager.cpp:2252 |
 | F17 | `stack:false` overwrites whatever notification is first, including one from another source (e.g. Home Assistant, possibly held). | src/DisplayManager.cpp:1015–1022 |
 
 ### 1.3 The codebase today
@@ -126,7 +130,7 @@ Each tree has an import **allowlist**; anything else fails the test.
 | Package tree | May import |
 |---|---|
 | `internal/core/...` | std: `bytes`, `cmp`, `encoding/*`, `errors`, `fmt`, `hash/*`, `crypto/sha256`, `image`, `image/color`, `image/gif`, `io`, `iter`, `maps`, `math`, `math/bits`, `slices`, `sort`, `strconv`, `strings`, `time`, `unicode/*`; other `internal/core/...` |
-| `internal/apps/...` | the `core` std list minus `time`, `encoding/json`, `image/gif`, `crypto/*`; `internal/core/...` |
+| `internal/apps/...` | std: `errors`, `fmt`, `math/bits`, `slices`, `strconv`, `strings`, `unicode/*`; the **lockstep-safe core** only: `internal/core/{frame,font,sprite,input,appkit,prng,rtttl}` |
 | `internal/port` | the `core` std list plus `context`; `internal/core/...` |
 | `internal/usecase/...` | the `core` std list plus `context`, `sync`, `log/slog`; `internal/core/...`, `internal/apps/...`, `internal/port` |
 | `internal/adapter/...` | anything except `internal/usecase`, `internal/cli`, and another adapter (each adapter's `*test` fake package may be imported by tests of any package) |
@@ -141,8 +145,19 @@ included): `time.Now`, `time.Since`, `time.Until`, `time.Sleep`,
 with a real adapter and a fake. `math/rand` (any version) is not on any
 allowlist; randomness comes from `core/prng` (§3.2).
 
-Extra rules for `apps` (lockstep, §7.4): no `float32`/`float64`
-identifiers and no floating-point literals.
+Extra rules for `apps` and the lockstep-safe core packages (lockstep,
+§7.4): they may not import `time` or `math`; no `float32`/`float64`
+identifiers, no floating-point literals, and no `strconv.ParseFloat`/
+`FormatFloat`. In `apps` also: no `go` statements, no `select`
+statements, no `chan` types. Anything that needs floats or time (HSV
+rainbow, the clock face's formatting of `WallTime`) lives in other core
+packages that apps cannot import, or is integer-only.
+
+Banned calls also include, in `core`, `apps`, `port` and `usecase`:
+`fmt.Print`, `fmt.Printf`, `fmt.Println`, `time.LoadLocation`,
+`time.LoadLocationFromTZData` (core/tz parses POSIX TZ strings itself),
+and the identifier `time.Local`. Output goes through effects or a
+`port.Log`.
 
 Map iteration order cannot be caught without type checking; the per-app
 determinism test (§7.4) catches it in practice.
@@ -196,6 +211,7 @@ internal/apps/                 interactive apps (pure, on appkit)
 internal/port/
   clock.go      Clock, AppHost, ClockOpener (§5.4)
   runtime.go    Display, Input, Sound, Sensors, Time (§6)
+  log.go        Log (leveled lines; the cli adapter prints them)
   discover.go   Discoverer
   config.go     ConfigStore
   flasher.go    Flasher
@@ -263,6 +279,8 @@ Behaviour from commit e2b6cfd is kept and moved:
   settings (rotation off ⇒ legacy `pixie` demo).
 - Reading distinguishes "file absent" (HTTP 404) from other errors; only
   404 means "no manifest". Any other error aborts the command.
+- When the decided settings change a built-in app toggle (F10), the
+  operation includes a reboot (as today); rotation-only changes do not.
 - Writes are read-modify-write with no lock on the clock. Two people
   changing apps on one clock at the same moment is out of scope.
 - `pixie apps list` shows custom apps in rotation (`GET /api/loop`) and
@@ -404,7 +422,6 @@ pixie run [app]          # default: desktop
   --emulator             # browser emulator instead of a clock
   --listen ADDR          # button listener, default <routed-local-ip>:7311
   --yes                  # do not ask before changing /dev.json and rebooting
-  --force                # take over a run another host left behind
 pixie run --reset        # restore a clock after a crashed run (§6.6)
 ```
 
@@ -414,19 +431,25 @@ Frames are pushed as notifications (F3), not as a custom app:
 
 ```json
 {"draw":[{"db":[0,0,32,8,[...]]}], "stack": false, "duration": 3,
- "hold": false}
+ "hold": false, "wakeup": true}
 ```
 
 - Each push replaces the previous notification and restarts its 3 s
-  timer. While the frame is unchanged, the runtime re-sends it every 1 s
-  as a keepalive.
+  timer. The **sender** (§6.3) re-sends the last frame when 1 s has passed
+  since its last successful frame push (keepalive); the loop is not
+  involved.
+- `wakeup: true` shows frames even if the display was switched off (F19).
+- On exit the runtime dismisses its frame (`/api/notify/dismiss`, F18)
+  instead of waiting for expiry. The clock then returns to the app it was
+  showing (with rotation off it stays there, F18).
 - If pixie dies, the last frame expires within 3 s and the clock shows its
   normal apps again. This replaces `lifetime` (F11).
 - Notifications are never saved, so there is no flash wear (F1).
 - Rotation and built-in apps are not touched.
 - `stack:false` overwrites any other notification showing (F17); while
   `run` is active, notifications from other sources (e.g. Home Assistant)
-  are hidden or replaced. Documented in `pixie run --help`.
+  are replaced and lost, including held ones. Documented in
+  `pixie run --help`.
 - Frames never carry `rtttl`/`sound` (F16).
 - Hardware check H1 (§11.2) confirms that a replaced notification does
   not flicker, replay a transition, or re-trigger sound. If it fails, the
@@ -460,6 +483,20 @@ plays after it, and a burst of eat sounds collapses to the latest.
 
 No HTTP keep-alive is assumed (F15); every request opens a connection.
 
+Rules:
+
+- Timeouts per request: frame 2 s, sound 2 s, sensors 2 s, control 5 s
+  (reboot polling has its own 30 s budget).
+- `PushStarted`/`PushDone` are reported for **frame** pushes only; other
+  kinds never pause the game.
+- A sound waiting for the previous melody to end does not block: the
+  sender picks the highest-priority request that is *ready*.
+- Sensors are skipped while a frame waits, but a read is forced if the
+  last one is more than 30 s old.
+- Restore (§6.6) does not go through the sender: the loop stops the sender
+  first, waits for it (bounded by one request timeout), then restores with
+  its own client.
+
 ### 6.4 Input: the button callback
 
 **Callback URL.** `http://<local-ip>:<port>/b/<token>`: the local IP is
@@ -491,7 +528,13 @@ run as live.
 **Listener.** Binds only the routed local address; accepts only
 `POST /b/<token>` with body ≤ 64 bytes from the clock's IP, and
 `GET /b/<token>/alive` from anyone (liveness, §6.6); read timeout 2 s;
-anything else gets 404.
+anything else gets 404. The handler never waits on the app: it puts the
+edge in a buffered channel (64 edges) and answers 200 at once (the clock
+is blocked until it does, F5). If the buffer is full the edge is
+dropped and `core/input` is told to reset its state (all buttons
+released), since a lost edge would otherwise corrupt it. The source IP is
+the clock's address as resolved at start; if pushes start failing,
+pixie re-resolves it (§5.5) and updates the check.
 
 **Input check.** After any reboot that installs the callback, `run` shows
 "Press any button" on the clock and waits 15 s for the first callback. On
@@ -506,6 +549,10 @@ the clock (also a reboot). It is the natural upgrade path behind the
 same `port.Input` and is out of scope for this round.
 
 ### 6.5 Button semantics
+
+Buttons are mapped by the names the firmware sends, which already follow
+the screen rotation (F20), so Left is always the button on the left as
+the user sees the screen.
 
 `core/input` turns raw edges into events, with the runtime's clock
 supplying times:
@@ -525,28 +572,29 @@ the runtime applies it (§7.4). It carries no wall time.
 **Run file.** `/pixie-run.json` on the clock:
 
 ```json
-{"owner": "laptop:4242", "alive": "http://10.4.102.7:7311/b/<token>/alive",
- "phase": "starting|running|stopping", "since": "RFC3339",
+{"run_id": "<128-bit hex>", "owner": "laptop:4242",
+ "alive": "http://10.4.102.7:7311/b/<token>/alive",
+ "phase": "starting|running|stopping",
  "blockn_before": false, "callback_before": ""}
 ```
 
 It is an intent log: written before anything it describes is changed.
 
-**Liveness.** A run is live if `GET <alive>` answers 200 within 1 s. A
-run in phase `starting` whose `since` is less than 60 s old counts as
-live (the clock may be rebooting). Nothing else (e.g. `/api/stats`
-`app`) is used.
+**Liveness.** A run is live if `GET <alive>` answers 200 within 1 s; the
+listener answers only while its run is in progress, and it starts before
+the run file is written. Nothing else (e.g. `/api/stats` `app`) is used.
+If the check fails once, it is retried once after 2 s.
 
 **Start sequence.** Each step happens only if the previous one succeeded;
 on failure, the restore below runs for whatever was already changed.
 
 1. Read settings, `/dev.json`, `/pixie-run.json`. If a run file exists
-   and is live, stop with an error naming its owner, unless `--force`.
+   and is live, stop with an error naming its owner (there is no takeover
+of a live run).
    If it exists and is not live, it is a leftover: use its `*_before`
    values (do not re-read them from the clock, which still has the dead
    run's settings).
-2. Decide the before-values: from a leftover or a forced takeover, inherit
-   them; otherwise read them now. A `callback_before` that is pixie's
+2. Decide the before-values: from a leftover, inherit them; otherwise read them now. A `callback_before` that is pixie's
    (path `/b/`) is treated as absent; if `/dev.json.pixie-bak` exists,
    its `button_callback` is used instead.
 3. Ask for confirmation if a reboot is needed (unless `--yes`).
@@ -559,10 +607,12 @@ on failure, the restore below runs for whatever was already changed.
 8. Input check (§6.4).
 9. Rewrite the run file with `phase: running`. Start the loop.
 
-**Restore** (clean exit, failed start, `--reset`): set `phase: stopping`;
-stop pushing; set `BLOCKN` to `blockn_before`; if the install policy
-removes the callback, restore `callback_before` and reboot; delete the
-run file. Each step is attempted even if an earlier one failed; failures
+**Restore** (clean exit, failed start, `--reset`): stop the sender;
+dismiss the frame; re-read the run file and continue only if its
+`run_id` is ours (`--reset` acts on whatever is there, after checking it
+is not live); set `phase: stopping`; set `BLOCKN` to `blockn_before`; if
+the install policy removes the callback, restore `callback_before`,
+reboot, and delete `/dev.json.pixie-bak`; delete the run file. Each step is attempted even if an earlier one failed; failures
 are printed with the `--reset` hint. Restore is idempotent and works from
 a partial run file (missing fields mean "do not touch"). The first Ctrl+C
 starts the restore; a second Ctrl+C during it aborts the restore and
@@ -577,6 +627,9 @@ keeps the buttons dead until a restore:
 - `pixie run --reset` performs the restore from the run file (or, if
   there is none, sets `BLOCKN: false` and, if the callback is pixie's,
   removes it).
+- Any other pixie command that opens an AppHost and finds a **live** run
+  file refuses to change the clock (read-only commands still work) and
+  names the owner.
 - Any pixie command that opens an AppHost and finds a run file that is
   not live prints one line: "A crashed pixie run left the buttons
   blocked; run: pixie run --reset". It does not restore by itself.
@@ -589,10 +642,11 @@ keeps the buttons dead until a restore:
 ```
 loop:
   select {
-  case raw := <-input.Raw():      for ev in buttons.Feed(raw, time.Now()): apply(ev)
-  case <-buttons.Timer():         for ev in buttons.Fire(time.Now()): apply(ev)
+  case raw := <-input.Raw():      for ev in buttons.Feed(raw, t.Now()): apply(ev)
+  case <-buttons.Timer():         for ev in buttons.Fire(t.Now()): apply(ev)
   case <-tick.C:                  if !stalled { deliver(Tick{N}); N++ }
                                   re-arm tick with app.TickEvery()
+  case <-inputReset:              buttons.Reset()
   case s := <-sender.Status():    PushStarted → arm stallTimer(250ms)
                                   PushDone    → stop stallTimer; stalled = false
   case <-stallTimer.C:            stalled = true
@@ -603,7 +657,7 @@ loop:
   after each deliver: run effects; if View changed → sender.Frame(f)
 ```
 
-- Time comes from `port.Time` (fake in tests).
+- `t` is the `port.Time` (fake in tests).
 - One goroutine calls the app.
 - Input is applied on arrival, stamped with the current tick N (it
   applies before `Tick{N}`).
@@ -626,8 +680,10 @@ existing GIF preview becomes a mode of the emulator.
 
 Button press → clock's blocking POST to pixie (~20–60 ms) → applied on
 arrival → frame push (~117 ms average, up to ~900 ms on spikes) →
-displayed. Expected: **150–250 ms typical, up to ~1 s on spikes**.
-That is playable for Snake at ≤ 6 moves/s; §7.3 is set accordingly.
+displayed. Apps that act on input immediately (Desktop): **150–250 ms
+typical, up to ~1 s on spikes**. Apps that act on the next tick (Snake)
+add up to one tick period: **about 150–550 ms**. That is playable for
+Snake at ≤ 6 moves/s; §7.3 is set accordingly.
 Every press and release also stalls the clock's own rendering for one
 round trip (F5); with a host on the LAN that is tens of milliseconds.
 
@@ -649,7 +705,7 @@ type Msg interface{ msg() }
 //   Sensors{Lux, TempC, Humidity int}; WallTime{Hour, Minute, Second int}
 
 type Effect interface{ effect() }
-// PlaySound{RTTTL}, Launch{ID}, Exit{}, SetBrightness{Level 0–255},
+// PlaySound{RTTTL}, Launch{ID}, Exit{},
 // Store{Key, Value string}, Log{Text}
 
 type Info struct {
@@ -673,14 +729,15 @@ replicated. `Store` writes it back.
 
 - Layout: selected app's icon at x 0–7; its name in pixie's small font at
   x 9–31 (about 5–6 characters), scrolling if it does not fit.
-- Left/Right (and Repeat) move the selection, wrapping, with a 150 ms
-  slide of the icon.
+- Left/Right (and Repeat) move the selection, wrapping; the change is
+  immediate (no animation; at ≤ 8 fps a slide would be one frame).
 - Select Tap launches the selected app; the Desktop gets `Resumed` when
   the app exits.
 - Entries: every registered app except the Desktop, then "Quit" (with a
   door icon), which ends `run`.
 - The first time an app is launched in a session, the runtime shows
-  "hold OK = back" for 2 s before the app starts.
+  "hold OK = back" for 2 s before the app starts; input during the hint
+  is discarded, and the app's tick 0 starts after it.
 - The Desktop is a normal (deterministic) app; only the Select
   long-press is runtime state.
 
@@ -694,12 +751,15 @@ replicated. `Store` writes it back.
   per food to a minimum of 170 ms (≈ 6 moves/s). Integer milliseconds
   only.
 - Start length 3, heading right, at row 3.
-- Food: a random free cell from the app's own `*rand.Rand`. If no cell is
+- Food: a random free cell from a `prng.PCG32` seeded with the `seed`
+  given to `New`. If no cell is
   free, the player wins.
 - Death on self-collision: the body blinks for 1 s, death sound, then the
   score (length − 3) and best score are shown; Select Tap restarts.
 - Best score: read from `saved["snake.best"]` in `New`, `Store` on a new
   best.
+- Select Tap during play pauses and resumes (shows "II"); ticks still
+  count but the snake does not move.
 - Sounds: one short RTTTL on eat, one on death.
 
 ### 7.4 Determinism and multiplayer seams
@@ -738,9 +798,11 @@ numbered, not timed. To make that possible now:
 ### 7.5 Clock face
 
 Shows `WallTime` (sent by the runtime every second, in the clock's
-configured zone) and adjusts brightness from `Sensors.Lux` via
-`SetBrightness`. `Deterministic: false`. It exists to prove the sensors
-and brightness paths.
+configured zone) and, on Select Tap, the latest `Sensors` (temperature,
+humidity, lux) for 3 s. `Deterministic: false`. It exists to prove the
+sensors and wall-time paths. Brightness control is left out: every
+settings write goes to flash (F21), and the firmware's auto-brightness
+already uses the light sensor.
 
 ## 8. Firmware seam (later)
 
@@ -795,12 +857,12 @@ protocol (UDP frames and button events) to a fork and replace the
 
 | ID | Check | Decides |
 |---|---|---|
-| H1 | Notification frames at 8 fps with `stack:false`: no flicker, no transition, no re-sound; expiry returns to apps in ≈3 s. | §6.2 approach vs fallback |
+| H1 | Notification frames at 8 fps with `stack:false`: no flicker, no transition, no re-sound; expiry returns to apps in ≈3 s; `wakeup` shows frames with the display off; dismiss clears at once. | §6.2 approach vs fallback |
 | H2 | `rtttl` on a replacing notification plays once and is not cut by the next frame. | §6.3 sound attach vs separate |
 | H3 | Hash-named icons show the new icon without reboot. | §5.3 |
-| H4 | `/dev.json` `button_callback` takes effect after reboot (F6) and posts as in F5; with the host unreachable (and with the port firewalled), the stall per press. | §6.4 install policy |
-| H5 | Diff (`db` bounding box) push rate vs full frame. | §9 diffs |
-| H6 | `BLOCKN` blocks long and double Select (F7) and survives reboot. | §6.6 wording |
+| H4 | `/dev.json` `button_callback` takes effect after reboot (F6) and posts as in F5 (confirm `state=1` is press); with the host unreachable (and with the port firewalled), the stall per press. | §6.4 install policy |
+| H5 | Diff (`db` bounding box) push rate vs full frame; the largest notification accepted vs `PoolCost` (F2). | §9 diffs |
+| H6 | `BLOCKN` blocks long and double Select (F7) and survives reboot (persisted by F21). | §6.6 wording |
 | H7 | `FIND_AWTRIX` broadcast gets a reply on port 4211 (F12). | §5.5 step 2 |
 
 Each result is recorded in this spec (§1.2 table) before the dependent
