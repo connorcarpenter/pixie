@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/connorcarpenter/pixie/internal/core/frame"
@@ -391,3 +392,91 @@ func (h *RunHost) Reboot(context.Context) error {
 
 // ErrFake is a ready-made error for Err fields.
 var ErrFake = errors.New("fake failure")
+
+// Discoverer is a fake port.Discoverer returning fixed addresses and
+// counting calls.
+type Discoverer struct {
+	mu         sync.Mutex
+	Replies    []string // Broadcast
+	Hosts      []string // Scan
+	Err        error
+	Broadcasts int
+	Scans      int
+}
+
+var _ port.Discoverer = (*Discoverer)(nil)
+
+func (d *Discoverer) Broadcast(context.Context) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Broadcasts++
+	return d.Replies, d.Err
+}
+
+func (d *Discoverer) Scan(context.Context) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Scans++
+	return d.Hosts, d.Err
+}
+
+// Sys is a fake port.SysProbe. Tools lists the programs on PATH; Run
+// records "name args" and calls OnRun.
+type Sys struct {
+	Tools  map[string]bool
+	Name   string
+	Groups map[string]bool // groups the user is in
+	Closed map[string]bool // ports CanOpen refuses
+	Runs   []string
+	OnRun  func(name string, args []string) error
+}
+
+var _ port.SysProbe = (*Sys)(nil)
+
+func (s *Sys) LookPath(name string) (string, error) {
+	if s.Tools[name] {
+		return "/usr/bin/" + name, nil
+	}
+	return "", fmt.Errorf("%s: not found", name)
+}
+
+func (s *Sys) User() string { return s.Name }
+
+func (s *Sys) InGroup(group string) (bool, error) { return s.Groups[group], nil }
+
+func (s *Sys) CanOpen(p string) bool { return !s.Closed[p] }
+
+func (s *Sys) Run(_ context.Context, name string, args ...string) error {
+	s.Runs = append(s.Runs, name+" "+strings.Join(args, " "))
+	if s.OnRun != nil {
+		return s.OnRun(name, args)
+	}
+	return nil
+}
+
+// Flasher is a fake port.Flasher.
+type Flasher struct {
+	USB    []string
+	Writes []string // "port:part,part"
+	Opts   []port.FlashOptions
+	Err    error
+}
+
+var _ port.Flasher = (*Flasher)(nil)
+
+func (f *Flasher) Ports() []string { return f.USB }
+
+func (f *Flasher) Write(_ context.Context, p string, parts []port.Part, o port.FlashOptions) error {
+	var names []string
+	for _, pt := range parts {
+		names = append(names, pt.Name)
+	}
+	f.Writes = append(f.Writes, p+":"+strings.Join(names, ","))
+	f.Opts = append(f.Opts, o)
+	return f.Err
+}
+
+// TimeAPI is a fake port.TimeAPI.
+type TimeAPI struct{ Err error }
+
+func (t TimeAPI) Check(context.Context) error { return t.Err }
