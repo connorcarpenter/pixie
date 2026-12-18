@@ -1,0 +1,6 @@
+internal/core/prng/x.go:4: lockstep: imports math
+internal/core/prng/x.go:6: lockstep: imports time
+internal/core/prng/x.go:8: import not allowed: internal/core/awtrix
+internal/core/prng/x.go:11: lockstep: float literal
+internal/core/prng/x.go:11: lockstep: float64
+internal/core/prng/x.go:14: lockstep: strconv.FormatFloat

@@ -1,0 +1,3 @@
+internal/adapter/a/x.go:6: adapter imports another adapter adapter/b
+internal/adapter/a/x.go:7: adapter imports cli
+internal/adapter/a/x.go:8: adapter imports usecase/run

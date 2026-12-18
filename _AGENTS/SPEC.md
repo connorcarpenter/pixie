@@ -130,9 +130,9 @@ Each tree has an import **allowlist**; anything else fails the test.
 | Package tree | May import |
 |---|---|
 | `internal/core/...` | std: `bytes`, `cmp`, `encoding/*`, `errors`, `fmt`, `hash/*`, `crypto/sha256`, `image`, `image/color`, `image/gif`, `io`, `iter`, `maps`, `math`, `math/bits`, `net/netip`, `net/url`, `regexp`, `slices`, `sort`, `strconv`, `strings`, `time`, `unicode/*`; other `internal/core/...`. Not `embed` or `mime/multipart`: assets are embedded by the root package and passed in as bytes; multipart bodies are built by adapters |
-| `internal/apps/...` | std: `errors`, `fmt`, `math/bits`, `slices`, `strconv`, `strings`, `unicode/*`; the **lockstep-safe core** only: `internal/core/{frame,font,sprite,input,appkit,prng,rtttl}` |
+| `internal/apps/...` | std: `errors`, `fmt`, `math/bits`, `slices`, `strconv`, `strings`, `unicode/*`; the **lockstep-safe core** only: `internal/core/{frame,font,sprite,input,appkit,prng,rtttl}`; other `internal/apps/...` (held to the same rules) |
 | `internal/port` | the `core` std list plus `context`; `internal/core/...` |
-| `internal/usecase/...` | the `core` std list plus `context`, `sync`, `log/slog`; `internal/core/...`, `internal/apps/...`, `internal/port` |
+| `internal/usecase/...` | the `core` std list plus `context`, `sync`, `log/slog`; `internal/core/...`, `internal/apps/...`, `internal/port`, other `internal/usecase/...` (e.g. `usecase/common`) |
 | `internal/adapter/...` | anything except `internal/usecase`, `internal/cli`, and another adapter (each adapter's `*test` fake package may be imported by tests of any package) |
 | `internal/cli`, `cmd/...` | anything |
 

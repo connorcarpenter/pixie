@@ -1,0 +1,1 @@
+internal/core/y/x.go:8: banned: time.Now

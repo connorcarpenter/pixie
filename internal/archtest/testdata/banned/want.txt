@@ -1,0 +1,4 @@
+internal/usecase/x/x.go:9: banned: time.Now
+internal/usecase/x/x.go:10: banned: time.Sleep
+internal/usecase/x/x.go:11: banned: time.Local
+internal/usecase/x/x.go:12: banned: fmt.Println

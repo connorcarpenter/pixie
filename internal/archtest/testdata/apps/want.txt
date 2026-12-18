@@ -1,0 +1,4 @@
+internal/apps/snake/x.go:5: import not allowed: internal/core/tz
+internal/apps/snake/x.go:13: apps: chan type
+internal/apps/snake/x.go:14: apps: go statement
+internal/apps/snake/x.go:15: apps: select statement
