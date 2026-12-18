@@ -39,7 +39,7 @@ code that depends on them is merged.
 | # | Fact | Source |
 |---|---|---|
 | F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:150–160, 210, 320–322 |
-| F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). Limits are ArduinoJson memory pools, not text sizes: `/api/notify` parses into a 6144-byte pool (too large → HTTP 500 `ErrorParsingJson`), and the draw string is re-parsed into an 8192-byte pool on every rendered frame. Each array element costs about 16 bytes of pool (estimate for 32-bit ArduinoJson 6, pinned by H5), so one full-frame `db` (256 colors) needs ~4.2 KB. | src/DisplayManager.cpp:756–762, 2342; src/Overlays.cpp:172–175; src/ServerManager.cpp:109–116 |
+| F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). Limits are ArduinoJson memory pools, not text sizes: `/api/notify` parses into a 6144-byte pool (too large → HTTP 500 `ErrorParsingJson`), and the draw string is re-parsed into an 8192-byte pool on every rendered frame. Each array element costs about 16 bytes of pool (estimate for 32-bit ArduinoJson 6, pinned by H5), so one full-frame `db` (256 colors) needs ~4.2 KB. **H5 (2026-12-17):** a full-frame `db` notification (estimate 4355) renders in full; the largest accepted had estimate 5923, the smallest rejected 6707 (HTTP 500). | src/DisplayManager.cpp:756–762, 2342; src/Overlays.cpp:172–175; src/ServerManager.cpp:109–116 |
 | F3 | `POST /api/notify` accepts `draw`, `duration` (s), `hold`, `rtttl`, `sound`, `stack`. With `stack: false` the new notification replaces `notifications[0]` and its start time is reset to now. Without `hold`, a notification expires `duration` seconds after its start time and the clock returns to its apps. | src/DisplayManager.cpp:765–1025 |
 | F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`; `temp` (a float) and `hum` only when sensor reading is on. | live clock, src/DisplayManager.cpp:1636–1670 (`getStats`) |
 | F5 | Buttons: when `BUTTON_CALLBACK` is non-empty and the settings menu is closed, every press **and** release is sent as a synchronous `HTTPClient.POST` (`button=left|middle|right&state=0|1`) from the main loop; the clock does nothing else meanwhile. How long it blocks when the host is unreachable is not in the vendored source. **(hw, H4)** | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:455–470 |
@@ -49,8 +49,8 @@ code that depends on them is merged.
 | F9 | `POST /api/rtttl` plays an RTTTL string; `POST /api/sound` plays a saved melody. | docs/api.md:81–92 |
 | F10 | `ATRANS` plus `TIM`, `DAT`, `HUM`, `TEMP`, `BAT` turn app rotation and the built-in apps on or off; the docs say the built-in app toggles need a reboot. | docs/api.md:386, 401–405 |
 | F11 | Custom app `lifetime` is checked only when a transition to the next app finishes, so it never fires while rotation is off. | src/DisplayManager.cpp:1247 |
-| F12 | Discovery: the clock answers a UDP datagram `FIND_AWTRIX` sent to port 4210 with a datagram to the sender's IP on port 4211, containing `HOSTNAME` (or `HOSTNAME:PORT` if the web port is not 80). Not in AP mode. (It also does mDNS, which pixie does not use.) | src/ServerManager.cpp:21, 280–309 |
-| F13 | A new GIF under an existing icon file name is not picked up until reboot. | existing pixie behaviour (reason `demo` reboots) **(hw, H3)** |
+| F12 | Discovery: the clock answers a UDP datagram `FIND_AWTRIX` sent to port 4210 with a datagram to the sender's IP on port 4211, containing `HOSTNAME` (or `HOSTNAME:PORT` if the web port is not 80). Not in AP mode. (It also does mDNS, which pixie does not use.) **H7 (2026-12-17):** confirmed; reply `awtrix_0e3e64` from source port 4210 to 4211. | src/ServerManager.cpp:21, 280–309 |
+| F13 | A new GIF under an existing icon file name is not picked up until reboot. A GIF under a new name is: **H3 (2026-12-17)** uploaded `pixiehw-<hash>.gif`, pointed a `save:false` app at it, then a second hash name; `/api/screen` showed the new icon each time, no reboot. | existing pixie behaviour (reason `demo` reboots); H3 |
 | F14 | Full 32×8 `db` frame pushes via `POST /api/custom`, sequential: 40 frames in 4.68 s = 8.6 fps average (117 ms per request), worst single request 868 ms. Measured on `/api/custom`, not `/api/notify` (which `run` uses); H1 re-measures. | live clock, 2026-12-17, −66 dBm |
 | F15 | The ESP32 web server (Arduino `WebServer`, served from the main loop via `mws.run()`) handles one request at a time. Whether it keeps connections alive is not in the vendored source; pixie assumes it does not. | lib/webserver/esp-fs-webserver.h:32, src/ServerManager.cpp:282 |
 | F16 | A notification's `rtttl`/`sound` plays at its first render only if nothing is playing; it is marked played either way. A `stack:false` replacement does not stop a playing sound. So a sound attached to a frame can be lost. | src/Overlays.cpp:346–361, src/DisplayManager.cpp:1015–1022 |
@@ -278,8 +278,9 @@ a read-modify-write never drops settings pixie does not know.
 `DrawCmd` is a closed sum type with `MarshalJSON` producing
 `{"db":[x,y,w,h,[...]]}` and friends. `awtrix.PoolCost(v)` estimates the
 ArduinoJson pool size of a document (16 bytes per value, plus 16 per
-object member, plus string bytes); builders reject notifications over
-5 KB of estimated pool and draw arrays over 7 KB (F2). A golden test pins
+object member, plus string bytes); builders reject notifications and draw arrays over
+4608 bytes of estimated pool, more than 20 % under the largest
+notification H5 saw accepted (F2). A golden test pins
 the estimate for a full-frame `db` notification.
 
 Request builders return `Request`; parsers take `[]byte`. No

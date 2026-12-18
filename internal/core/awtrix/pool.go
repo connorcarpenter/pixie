@@ -6,12 +6,14 @@ import (
 )
 
 // Pool caps (F2). The firmware parses /api/notify into a 6144-byte pool and
-// re-parses the draw array into an 8192-byte pool every frame. The caps
-// keep about 20 % headroom under those under the 16-bytes-per-value
-// estimate. Provisional until hardware check H5 pins them (plan 7.9).
+// re-parses the draw array into an 8192-byte pool every frame. Hardware
+// check H5 (2026-12-17): the largest notification accepted had an estimate
+// of 5923, the smallest rejected 6707; a full-frame db (4355) renders in
+// full. The caps sit more than 20 % under 5923. The notify pool is always
+// hit first, so the draw cap equals it.
 const (
-	MaxNotifyPool = 5 * 1024
-	MaxDrawPool   = 7 * 1024
+	MaxNotifyPool = 4608
+	MaxDrawPool   = 4608
 )
 
 // PoolCost estimates the ArduinoJson pool bytes that the JSON encoding of
