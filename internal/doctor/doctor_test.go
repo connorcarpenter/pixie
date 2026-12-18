@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bencornia/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/device"
 )
 
 type fakeRunner struct {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bencornia/pixie/internal/device/devicetest"
-	"github.com/bencornia/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie/internal/device/devicetest"
+	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 func buildPixie(t *testing.T) string {

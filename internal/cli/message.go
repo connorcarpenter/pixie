@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 // MessageApp is the AWTRIX 3 custom app that shows the message text.

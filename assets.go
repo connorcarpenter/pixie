@@ -4,7 +4,7 @@ package pixie
 import (
 	_ "embed"
 
-	"github.com/bencornia/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie/internal/flash"
 )
 
 var (

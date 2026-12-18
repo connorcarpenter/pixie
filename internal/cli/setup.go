@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/device"
 )
 
 // awtrixPreset is the display setup that setup --awtrix3 writes: 12-hour

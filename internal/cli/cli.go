@@ -14,12 +14,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie"
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/doctor"
-	"github.com/bencornia/pixie/internal/flash"
-	"github.com/bencornia/pixie/internal/health"
-	"github.com/bencornia/pixie/internal/tz"
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie/internal/health"
+	"github.com/connorcarpenter/pixie/internal/tz"
 )
 
 // App holds what the commands read, write and run, so tests can replace it.
@@ -170,8 +170,14 @@ func (a *App) waitForClock(ctx context.Context, host string, want device.Kind) (
 	ctx, cancel := context.WithTimeout(ctx, a.FindTimeout)
 	defer cancel()
 	a.printf("Searching for the clock on the network...\n")
+	var lastErr error
 	for {
 		info, err := a.chooseClock(ctx, host, want)
+		// Keep the most useful error: an attempt cut short by the
+		// deadline says less than an earlier answer from the clock.
+		if err != nil && (lastErr == nil || ctx.Err() == nil) {
+			lastErr = err
+		}
 		if err == nil {
 			a.printf("Using %s firmware %s at %s.\n", info.Kind, info.Version, info.Host)
 			return info, nil
@@ -181,7 +187,7 @@ func (a *App) waitForClock(ctx context.Context, host string, want device.Kind) (
 		}
 		select {
 		case <-ctx.Done():
-			return device.Info{}, fmt.Errorf("clock not found: %w", err)
+			return device.Info{}, fmt.Errorf("clock not found: %w", lastErr)
 		case <-time.After(device.PollInterval):
 		}
 	}

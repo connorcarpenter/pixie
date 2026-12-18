@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/device/devicetest"
-	"github.com/bencornia/pixie/internal/doctor"
-	"github.com/bencornia/pixie/internal/tz"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/device/devicetest"
+	"github.com/connorcarpenter/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/tz"
 )
 
 var denver = tz.Zone{Name: "America/Denver", POSIX: "MST7MDT,M3.2.0,M11.1.0", Loc: time.FixedZone("MST", -7*3600)}

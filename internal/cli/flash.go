@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie"
-	"github.com/bencornia/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/flash"
 )
 
 // flashCmd returns the flash command, which writes the stock or AWTRIX 3 firmware over USB.

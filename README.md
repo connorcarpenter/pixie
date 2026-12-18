@@ -4,12 +4,14 @@
 It flashes firmware over USB, walks you through Wi-Fi and time setup, and shows
 scrolling GIF scenes on the clock.
 
+This is a fork of [bencornia/pixie](https://github.com/bencornia/pixie).
+
 ## Install
 
 Install with Go 1.26 or later:
 
 ```sh
-go install github.com/bencornia/pixie/cmd/pixie@latest
+go install github.com/connorcarpenter/pixie/cmd/pixie@latest
 pixie doctor --fix
 ```
 
@@ -18,7 +20,7 @@ pixie doctor --fix
 To build from a clone:
 
 ```sh
-git clone --recursive https://github.com/bencornia/pixie.git
+git clone --recursive https://github.com/connorcarpenter/pixie.git
 cd pixie
 go install ./cmd/pixie
 ```

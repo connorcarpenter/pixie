@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/fang"
 
-	"github.com/bencornia/pixie/internal/cli"
+	"github.com/connorcarpenter/pixie/internal/cli"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

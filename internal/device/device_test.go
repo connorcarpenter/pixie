@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/device/devicetest"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/device/devicetest"
 )
 
 func init() {

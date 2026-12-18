@@ -3,8 +3,8 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie/internal/doctor"
-	"github.com/bencornia/pixie/internal/health"
+	"github.com/connorcarpenter/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/health"
 )
 
 // deviceCmd returns the device command group, with commands that read the clock on the network.

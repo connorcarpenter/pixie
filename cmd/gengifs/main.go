@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/bencornia/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 // main writes every built-in scene to the gifs folder.

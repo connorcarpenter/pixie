@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/preview"
-	"github.com/bencornia/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/preview"
+	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 // AppName is the AWTRIX 3 custom app that shows the demo GIF.

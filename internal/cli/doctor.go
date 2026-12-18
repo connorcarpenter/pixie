@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/bencornia/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/doctor"
 )
 
 // doctorCmd returns the doctor command, which checks (and with --fix repairs) this computer.

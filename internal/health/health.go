@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/doctor"
-	"github.com/bencornia/pixie/internal/tz"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/tz"
 )
 
 // WorldTimeAPI is the time service of the stock firmware.

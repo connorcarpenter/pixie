@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/device/devicetest"
-	"github.com/bencornia/pixie/internal/doctor"
-	"github.com/bencornia/pixie/internal/flash"
-	"github.com/bencornia/pixie/internal/scene"
-	"github.com/bencornia/pixie/internal/tz"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/device/devicetest"
+	"github.com/connorcarpenter/pixie/internal/doctor"
+	"github.com/connorcarpenter/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie/internal/tz"
 )
 
 func init() {
@@ -213,7 +213,7 @@ func TestSetupFailsWhenClockRunsOtherFirmware(t *testing.T) {
 	f := devicetest.NewStock()
 	defer f.Close()
 	app, _, _ := testApp(t, "\n")
-	app.FindTimeout = 100 * time.Millisecond
+	app.FindTimeout = time.Second
 	err := run(app, "setup", "--awtrix3", "--ip", f.Host())
 	if err == nil || !strings.Contains(err.Error(), "runs stock firmware, not awtrix3") {
 		t.Errorf("err = %v", err)

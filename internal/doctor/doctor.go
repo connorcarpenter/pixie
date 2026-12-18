@@ -12,8 +12,8 @@ import (
 	"os/user"
 	"strings"
 
-	"github.com/bencornia/pixie/internal/device"
-	"github.com/bencornia/pixie/internal/flash"
+	"github.com/connorcarpenter/pixie/internal/device"
+	"github.com/connorcarpenter/pixie/internal/flash"
 )
 
 // Status is the result of one check.

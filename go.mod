@@ -1,4 +1,4 @@
-module github.com/bencornia/pixie
+module github.com/connorcarpenter/pixie
 
 go 1.26.11
 
