@@ -1,6 +1,6 @@
 # pixie implementation plan
 
-Status: revision 2 (after review round 1). Implements `_AGENTS/SPEC.md`.
+Status: revision 3 (after review round 2). Implements `_AGENTS/SPEC.md`.
 Section references (§) are to the spec.
 
 ## 0. Ground rules
@@ -22,11 +22,13 @@ Section references (§) are to the spec.
 - **Tests**: every existing test has a destination (Appendix A). A test
   is rewritten only where Appendix A says so, with the reason.
 - **Real clock safety** (10.4.102.30, showing Nina's message):
-  - Before the first hardware check, save the exact command that recreates
-    the message in `/tmp/pixie-hw/recreate.sh`:
-    `pixie message "I love you so much my Nina!!! <3" --icon heart
-    --rainbow --effect TwinklingStars --only --ip 10.4.102.30` (flags
-    checked against the current `message` help before saving).
+  - Before the first hardware check, build the current HEAD (before any
+    step) once into `/tmp/pixie-hw/pixie-orig` and save
+    `/tmp/pixie-hw/recreate.sh`, which runs that binary:
+    `pixie-orig message "I love you so much my Nina!!! <3" --icon heart
+    --rainbow --effect TwinklingStars --only --ip 10.4.102.30`. This is
+    the command used on 2026-12-17 (from the session transcript).
+  - Snapshots also download the bytes of every `/ICONS/*` file.
   - Before each check, snapshot into `/tmp/pixie-hw/<check>/before/`:
     full `/api/settings`, `/api/stats`, `/api/loop`, `/pixie.json`,
     `/pixie-run.json`, `/dev.json`, `/dev.json.pixie-bak` (each may be
@@ -70,6 +72,12 @@ Section references (§) are to the spec.
    - apps: no `go`/`select` statements, no `chan` types.
 2. Rules key on path prefixes, so packages created later are covered on
    creation.
+   The `core` allowlist includes the pure std packages `regexp`,
+   `net/netip` and `net/url` (spec §3.1 amended in this step); the
+   `net/url`-only-in-`core/awtrix` rule is dropped. `mime/multipart` and
+   `embed` stay out of core: multipart bodies are built in adapters, and
+   assets are embedded by the root `pixie` package and passed to core as
+   bytes.
 3. `internal/archtest/testdata/`: one tiny package per rule (violating),
    plus a clean one; a test runs the checker on each and expects exactly
    the listed `file:line: rule` findings.
@@ -82,20 +90,21 @@ Section references (§) are to the spec.
    `New(seed uint64)`, `Uint32`, `IntN` (Lemire with rejection). Golden
    test: first 10 outputs for seeds 0, 1, 42.
 2. `core/input`: `Button` (Left, Select, Right), `Edge{Button, Down}`,
-   `Event{Kind, Button, Player int}` with kinds Press, Repeat, Release,
-   Tap, LongPress (§6.5). The tick stamp `T` lives on `Step` (§7.4), not
-   on `Event`.
+   `Event{Kind, Button, Player int, T int}` with kinds Press, Repeat,
+   Release, Tap, LongPress (§6.5).
 3. `core/gesture` (not lockstep-safe; the runtime uses it): §6.5 state
    machine on int64 ms (`Feed`, `Fire`, `NextDeadline`, `Reset`), §6.5
    constants. Table tests: tap, long press, repeat timing, two buttons
    at once, release without press, `Reset` mid-press.
-4. `core/frame`: new `Frame` (32×8 RGB), `Color` (integer RGB), `Set`,
-   `Line`, `Rect`, `Fill`, `Blit(sprite image, x, y)`, `Text(font, …)`,
+4. `core/sprite` first: `Image{W, H, Pix []Color with Transparent}` and
+   `Sprite{W, H, Frames []Image, DelaysMs []int}`; `Color` lives in
+   `sprite` (integer RGB) and `frame` re-exports it. `core/frame` imports
+   `sprite`, never the reverse: `Frame` (32×8), `Set`,
+   `Line`, `Rect`, `Fill`, `Blit(sprite.Image, x, y)`, `Text(font, …)`,
    `Equal`, `Bitmap() []uint32`. Golden frames as text art.
 5. `core/font`: the two pixel fonts as data (copied from
    `internal/scene/font.go`; `scene` keeps its copy until step 4).
-6. `core/sprite`: `Sprite{W, H, Frames, DelaysMs []int}`, `.pix` parser
-   (§5.6) with line-numbered errors.
+6. `core/sprite`: the `.pix` parser (§5.6) with line-numbered errors.
 7. `core/rtttl`: parse, validate, `DurationMs`; tests from the RTTTL
    spec examples (dotted notes, defaults, bpm bounds).
 8. `core/colorx` (not lockstep-safe): HSV rainbow and other float colour
@@ -107,15 +116,19 @@ Section references (§) are to the spec.
 1. `core/gifcodec`: `Encode(Sprite or frames)`/`Decode`, comment
    blocks, intro prepend (logic from `scene/gif.go`).
 2. `core/scene`: Christmas scenes rewritten on `core/frame`/`font`/
-   `sprite`, figure art as `assets/scenes/*.pix`, snow from `core/prng`,
+   `sprite`, figure art as `assets/scenes/*.pix` (embedded by the root
+   package, parsed and passed in by `cli` and `cmd/gengifs`), snow from `core/prng`,
    colours from `core/colorx` (scene is not lockstep-safe).
 3. `assets/icons/heart.pix`; a test proves its GIF equals today's
    `HeartIcon()` output frame for frame before `heart.go` is deleted.
 4. Snow uses a different RNG, so snow pixels change: `gifs/*.gif` are
-   regenerated with `cmd/gengifs`; the snow tests keep their properties
+   regenerated with `cmd/gengifs` (spec §10 amended: changed RNG output
+   is an allowed re-record); the snow tests keep their properties
    (loops seamlessly, stays on screen, falls down, behind text) but any
    exact-pixel expectations are re-recorded (Appendix A).
-5. Switch `cli` and `cmd/gengifs` to `core/scene`/`gifcodec`; delete
+5. Switch `cli` and `cmd/gengifs` to `core/scene`/`gifcodec`; `cli`'s
+   `--icon heart` reads the embedded `heart.pix` and encodes it with
+   `gifcodec` until the registry (step 9.1) replaces that; delete
    `internal/scene`; drop it from the legacy list.
 6. Done when: green; README GIFs still render (checked by eye in the
    preview).
@@ -194,7 +207,9 @@ Built beside `internal/device`; nothing switches yet.
    new icon does not show, `ShowApp` keeps a reboot on icon change and
    F13 records it.
 9. **H5** (pool cap): `pixiehw` notifications of increasing `db` size
-   with `duration: 1`; find the largest accepted; set the caps ≥ 20 %
+   with `duration: 1`; after each oversize send, check `/api/stats`
+   answers and `app` returns to `message` (an oversized document might
+   crash the ESP32; stop at the first sign); find the largest accepted; set the caps ≥ 20 %
    under it; record in F2.
 10. **H7** (discovery): broadcast FIND_AWTRIX; record the reply in F12.
     If none, discovery step 2 stays, documented as best-effort.
@@ -214,14 +229,21 @@ One commit per area; each deletes the old code and its legacy entry.
    (gathers `ClockStatus` + `Env` through ports, then `core/health`),
    `usecase/doctor`, `usecase/flash`.
 3. `internal/cli` reduced to flags, prompts, output and wiring.
-4. Delete `internal/device`, `device/devicetest`, `internal/health`,
+4. Repoint `assets.go` (`flash.Part`, `flash.Blank`) to
+   `adapter/esptool`. `cli` tests get injected fakes for `ConfigStore`
+   and `Discoverer` (no real config writes, no UDP broadcasts). Delete
+   `internal/device`, `device/devicetest`, `internal/health`,
    `internal/tz`, `internal/doctor`, `internal/flash`.
 5. Done when: green; legacy list holds only `internal/preview`.
 
 ## 9. New one-shot commands
 
-1. `usecase/icons` + `pixie icons list|show` (show prints ASCII art; it
-   uses the emulator from step 14 on).
+1. `usecase/icons` (§5.6): built-ins from embedded
+   `assets/icons/*.pix`; user icons in `os.UserConfigDir()/pixie/icons/`
+   (`.pix` or `.gif`) override by name; an `--icon` value containing `/`
+   or ending in `.gif`/`.pix` is a path; `message` and `notify` resolve
+   through it. `pixie icons list|show` (show prints ASCII art; it uses the
+   emulator from step 14 on).
 2. `pixie apps list|stop`; `demo stop` and `message stop` become aliases.
 3. `pixie notify` (§5.8).
 4. `pixie clocks`, `clocks forget`, `clocks rename`.
@@ -237,7 +259,8 @@ One commit per area; each deletes the old code and its legacy entry.
 2. `apps/snake` (§7.3): scripted tests (eat, turn, queued turn, self
    collision, win on a tiny board, pause), speed curve, determinism
    (§7.4).
-3. `apps/desktop` (§7.2) with the Quit door icon (`assets/icons/door.pix`).
+3. `apps/desktop` (§7.2) with the Quit door icon (`assets/icons/door.pix`)
+   and a determinism test (§7.4).
 4. `apps/clockface` (§7.5): receives `WallTime{H, M, S}` already
    converted; the runtime computes it with `core/tz` from
    `ClockInfo.Zone` (apps cannot import `core/tz`).
@@ -268,7 +291,8 @@ One commit per area; each deletes the old code and its legacy entry.
    timer and updates the listener's source-IP check). Tests with the
    fake clock's delays.
 4. `adapter/awtrixhttp` `RunHost` (direct client).
-5. `adapter/buttons` (§6.4) with tests (token, IP, size, overflow
+5. `adapter/buttons` (§6.4): the local IP that routes to the clock (UDP
+   "connect" to clock:80, no packets), the callback URL; tests (token, IP, size, overflow
    reset, `/alive`).
 6. `adapter/systime`, `adapter/rand`.
 7. Done when: green.
@@ -287,7 +311,8 @@ One commit per area; each deletes the old code and its legacy entry.
    input; `TickEvery` re-read; `--reset` with a run file, with no run file
    and a pixie callback, and with neither (changes nothing); `--uninstall`
    refusing a live run.
-3. CLI: `pixie run [app] --ip --clock --emulator --listen --yes`,
+3. CLI: `pixie run [app] --ip --clock --listen --yes` (`--emulator` is
+   added in step 14),
    `--reset`, `--uninstall`.
 4. Done when: green.
 
@@ -350,7 +375,7 @@ stream through a fake `Hub`, identical frames for 500 ticks.
 | `TestDiscoverReturnsOnlyClocks` | `usecase/clocks` (probing with fake opener) | moved |
 | `TestSubnetHostsSkipsNetworkAndBroadcast` | `core/discovery` | moved |
 | `TestSetTimeKeepsOtherConfig` | `adapter/awtrixhttp` `SetZone` | moved |
-| `TestShowAppUploadsSavesTurnsOffRotationRebootsAndSwitches` | `adapter/awtrixhttp` as `TestShowAppUploadsHashIconSavesTurnsOffRotationAndSwitches` | rewritten: no reboot for icons (§5.3) |
+| `TestShowAppUploadsSavesTurnsOffRotationRebootsAndSwitches` | `adapter/awtrixhttp` as `TestShowAppUploadsHashIconSavesTurnsOffRotationRebootsAndSwitches` | rewritten: hash icon path (§5.3); still one reboot, because `--only` turns built-in apps off (§5.2, F10) |
 | `TestRebootSucceedsWhenClockRestartsBeforeBodyArrives`, `TestRebootReportsHTTPErrors`, `TestPostJSONReportsHTTPErrors`, `TestWaitForGivesUpWhenContextEnds` | `adapter/awtrixhttp` | moved |
 | `TestStockSaveSettingsKeepsOtherValues` | `adapter/stockhttp` | moved |
 | `TestParseFormReadsRealStockMarkup`, `TestStockZone` | `core/stock` | moved |
@@ -358,11 +383,15 @@ stream through a fake `Hub`, identical frames for 500 ticks.
 | health tests (`TestAwtrixHealthy`, `TestAwtrixWrongZoneAndNoServerFail`, `TestStockHealthyAndTimeServiceDown`, `TestStockWrongOffsetFails`) | `usecase/health` with fakes | rewritten: IO behind ports, same expectations |
 | `TestRatings` | `core/health` | moved |
 | tz tests | `adapter/sys` (reading zone files) + `core/tz` (footer extraction) | split |
-| scene font/figure/layout/text/encode/comments/intro/banner/builtin/art/cocoa tests | `core/font`, `core/scene`, `core/gifcodec` | moved |
+| `TestGlyphsHaveTheirFontHeightAndEqualWidths`, `TestGlyphRowsUpperCasesLetters` | `core/font` | moved |
+| `TestTextReplacesName`, `TestLayoutWidthsAndFigureOrder`, `TestLayoutRejectsUnknownCharactersAndFigures`, `TestTextWithAndWithoutName`, `TestBannerLayoutPutsLeadRopeAndBannerBeforeText`, `TestBuiltinScenesRenderAndKeepTheirScene`, `TestHotCocoaSceneShowsCocoa` | `core/scene` | moved |
+| `TestEncodeSavesSceneAndDecodes`, `TestSavedReportsMissingScene`, `TestCommentsSplitsLongCommentIntoSubBlocks`, `TestWithIntroPrependsTextToForeignGIF`, `TestWithIntroRejectsWrongSize` | `core/gifcodec` | moved |
+| `TestFiguresAreEightRowsOfEqualWidthWithKnownColors`, `TestEveryArtKeyHasAColor` | `core/scene` | rewritten: figures are `.pix` files; checks become "every figure parses, is 8 rows high, uses only palette keys" |
 | `TestSnowLoopsSeamlesslyAndStaysOnScreen`, `TestSnowFallsDown`, `TestSnowIsBehindText`, `TestFramesScrollInFromRightAndLeaveBlank` | `core/scene` | properties kept; any exact pixels re-recorded (new RNG) |
 | `TestHeartIcon` | `core/gifcodec` (heart.pix equals old output) | rewritten |
 | flash tests (`internal/flash`) | `adapter/esptool` | moved |
 | doctor tests (`internal/doctor`) | `usecase/doctor` + `adapter/sys` | split along the port |
 | preview tests | `adapter/emulator` | moved |
-| `cli_test.go` (all) | stay in `internal/cli` | import paths; `TestDemoWithNameRendersSavedSceneAndShowsIt` and `TestDemoStopRemovesAppAndGIFAndRestoresRotation` rewritten for hash icon paths and no icon reboot (§5.3) |
-| `cmd/pixie/main_test.go` | unchanged | — |
+| `cli_test.go` (all) | stay in `internal/cli` | `testApp` rewired to the new ports (fake opener, discoverer, config store; `tz`/`flash`/`device` fields replaced); expectations unchanged except below |
+| `TestDemoWithNameRendersSavedSceneAndShowsIt`, `TestDemoWithoutNameUploadsGIFUnchanged`, `TestDemoAsksWhichClockWhenSeveralAnswer`, `TestDemoStopRemovesAppAndGIFAndRestoresRotation` | `internal/cli` | rewritten: icon path `/ICONS/pixie-<hash8>.gif` (§5.3); reboot counts follow `DecideShow`/`DecideStop` |
+| `TestBinaryDemoShowsNamedSceneOnClock` (`cmd/pixie/main_test.go`) | `cmd/pixie` | rewritten: uses `awtrixtest` and `core/scene`; hash icon path |
