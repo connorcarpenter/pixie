@@ -1,6 +1,6 @@
 # pixie implementation plan
 
-Status: revision 5 (after review round 4). Implements `_AGENTS/SPEC.md`.
+Status: revision 6 (after review round 5, the last). Implements `_AGENTS/SPEC.md`.
 Section references (§) are to the spec.
 
 ## 0. Ground rules
@@ -61,7 +61,7 @@ Section references (§) are to the spec.
 
 ## 2. archtest
 
-1. `internal/archtest/archtest_test.go` (§3.1): parse every non-test
+1. `internal/archtest/archtest_test.go` (§3.1): parse every non-test (skipping `testdata` dirs; testdata cases run with an explicit root)
    `.go` file under `internal/` with `go/parser`; resolve each file's
    import names (aliases, dot imports); check per package path:
    - import allowlists per tree;
@@ -165,7 +165,7 @@ Section references (§) are to the spec.
    offsets, `M`/`J`/`n` rules), `Offset(utc time.Time)`, and extract the
    POSIX footer from TZif bytes. Tests: America/Denver, Europe/London,
    Australia/Sydney (southern DST), UTC, no-DST zones, transition edges.
-6. `core/health`: `Result`, `Rating`, and pure checks from `ClockStatus`
+6. `core/health`: `Result`, `Rating`, and pure checks from its own `health.Status`
    + `Env` values (signal, battery, memory, zone match, time offset).
 7. Done when: green. Nothing calls these yet except tests.
 
@@ -173,7 +173,7 @@ Section references (§) are to the spec.
 
 1. `internal/port` (§4, §5.4): `Clock` (Info, Status, SetZone,
    SetFormat), `AppHost` (ShowApp, StopApp, ListApps, Notify),
-   `ClockOpener`, `ClockInfo` (with `Zone`), `ClockStatus`, `AppSpec`,
+   `ClockOpener`, `ClockInfo` (with `Zone`), `ClockStatus` (alias of `health.Status`), `AppSpec`,
    `AppInfo`, `NoteSpec`, `Style`, `DisplayFormat`, `Target`; `Part` (firmware part, used by `Flasher`
    and built by `assets.go`), `ZoneSource` (host zone: `Local`,
    `Lookup(name)`), `UserFiles` (user icon dir and icon paths); `Display`
@@ -230,8 +230,11 @@ Built beside `internal/device`; nothing switches yet.
 
 ## 8. Use cases and switch-over of existing commands
 
+Line reading (`bufio`, prompts) stays in `cli`. The flash retry loop
+and its two tests stay in `adapter/esptool`; only setup's reboot polling
+uses `port.Time`.
 One commit per area switches callers to the new code; the six old
-packages are deleted together in 8.4. Waits (flash retry pause, setup
+packages are deleted together in 8.4. Waits (setup
 reboot polling) go through `port.Time`, never `time.After`.
 `usecase/doctor` takes `SysProbe`, `Discoverer` (network check) and the
 `Flasher` port search (USB ports); its tests fake all three.
@@ -351,7 +354,8 @@ summary; policy B stays.
    back on; diff.
 2. **H4/H6**:
    1. Snapshot; back up `/dev.json` (or record 404).
-   2. Write `button_callback` to the laptop listener; reboot; user presses
+   2. Write `button_callback` to the laptop listener (read-modify-write,
+      keeping all other keys; `/dev.json` diffed after restore); reboot; user presses
       each button (records names and that `state=1` is press).
    3. Stop the listener; user presses; measure the stall; repeat with
       firewalld blocking the port.
