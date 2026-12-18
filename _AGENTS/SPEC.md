@@ -1,6 +1,7 @@
 # pixie: architecture spec
 
-Status: draft for review. Owner: Connor. Date: 2026-12-17.
+Status: draft, revision 2 (after review round 1). Owner: Connor.
+Date: 2026-12-17.
 
 This spec describes how `pixie` is restructured into hexagonal (ports and
 adapters) layers with sans-IO cores, and the features the new structure
@@ -8,8 +9,9 @@ must carry: the eight improvements from the first architecture review,
 `pixie run` with interactive apps (Snake and a Desktop launcher), and the
 seams for networked multiplayer and a later firmware target.
 
-The implementation plan lives in `_AGENTS/PLAN.md`. This file says *what*
-and *why*; the plan says *in which order*.
+`_AGENTS/PLAN.md` holds the step-by-step implementation plan. This file
+says *what* and *why*; the plan says *in which order*, and owns the
+hardware checks listed in §11.2.
 
 ## 1. Context
 
@@ -30,21 +32,27 @@ pixie supports two firmwares:
 
 ### 1.2 Facts about AWTRIX 3 that the design depends on
 
-Each was checked in `third_party/awtrix3` (source and docs) or on a real
-clock (AWTRIX 3 0.98, 2026-12-17).
+"src" is `third_party/awtrix3/src`, "docs" is `third_party/awtrix3/docs`.
+Facts marked **(hw)** must be confirmed on a real clock (§11.2) before the
+code that depends on them is merged.
 
-| Fact | Source |
-|---|---|
-| `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash. | docs/api.md |
-| The `draw` array supports `db` (bitmap: x, y, w, h, colors as 24-bit ints), `dp`, `dl`, `dr`, `df`, `dc`, `dt`. | src/DisplayManager.cpp |
-| `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app`, `uid`, `version`, `ip_address`, and more. | live clock |
-| Buttons: when `button_callback` is set in `/dev.json`, the clock POSTs `button=left|middle|right&state=0|1` to that URL on every press and release. `/dev.json` is read at boot. | src/ServerManager.cpp, docs/dev.md |
-| `BLOCKN` (in `/api/settings`) stops the buttons from navigating apps; presses are still reported. | src/PeripheryManager.cpp, docs/api.md |
-| `POST /api/rtttl` plays an RTTTL melody; `POST /api/sound` plays a saved one. | docs/api.md |
-| `ATRANS` plus `TIM`, `DAT`, `HUM`, `TEMP`, `BAT` turn app rotation and the built-in apps on or off. | docs/api.md |
-| mDNS: hostname `HOSTNAME`, services `_http._tcp` and `_awtrix._tcp` port 80, TXT `id`, `name`, `type=awtrix3`. | src/ServerManager.cpp |
-| A new GIF under an existing icon file name is not picked up until reboot (the reason `demo` reboots today). | existing pixie behaviour and commit history |
-| Full 32×8 `db` frame pushes via `POST /api/custom`, sequential: 40 frames in 4.68 s = **8.6 fps average, worst single request 868 ms**. | live clock, 2026-12-17 |
+| # | Fact | Source |
+|---|---|---|
+| F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:152–210 |
+| F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). The draw string is re-parsed into an 8 KB JSON document on every rendered frame; a larger payload fails silently. | src/DisplayManager.cpp:2340–2450 |
+| F3 | `POST /api/notify` accepts `draw`, `duration` (s), `hold`, `rtttl`, `sound`, `stack`. With `stack: false` the new notification replaces `notifications[0]` and its start time is reset to now. Without `hold`, a notification expires `duration` seconds after its start time and the clock returns to its apps. | src/DisplayManager.cpp:765–1025 |
+| F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`. | live clock, src/DisplayManager.cpp:1006 |
+| F5 | Buttons: if `button_callback` is set in `/dev.json`, every press **and** release is sent as a synchronous `HTTPClient.POST` (`button=left|middle|right&state=0|1`) from the main loop. While it runs, the clock does nothing else; if the host is unreachable, it blocks until the TCP connect timeout. | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:455–470 |
+| F6 | `/dev.json` holds many boot-time options and is read at boot only. The loader is not vendored; the claim rests on docs. **(hw)** | docs/dev.md:5–41 |
+| F7 | `BLOCKN` (in `/api/settings`, persisted to flash) stops the buttons from acting on the clock: no app navigation, no notification dismiss, no menu (long Select), no display off (double Select). Callbacks are still sent. | src/PeripheryManager.cpp:132–230, src/DisplayManager.cpp:2038,2128 |
+| F8 | Without `BLOCKN`, Select dismisses the current notification, long Select opens the settings menu, double Select turns the display off. | src/DisplayManager.cpp:1388–1412, src/PeripheryManager.cpp:188–230 |
+| F9 | `POST /api/rtttl` plays an RTTTL string; `POST /api/sound` plays a saved melody. | docs/api.md:81–92 |
+| F10 | `ATRANS` plus `TIM`, `DAT`, `HUM`, `TEMP`, `BAT` turn app rotation and the built-in apps on or off. | docs/api.md |
+| F11 | Custom app `lifetime` is checked only when a transition to the next app finishes, so it never fires while rotation is off. | src/DisplayManager.cpp:1247 |
+| F12 | mDNS: hostname `HOSTNAME`, services `_http._tcp` and `_awtrix._tcp` on port 80, TXT `id` (unique ID), `name`, `type=awtrix3`. | src/ServerManager.cpp:259–270 |
+| F13 | A new GIF under an existing icon file name is not picked up until reboot. | existing pixie behaviour (reason `demo` reboots) |
+| F14 | Full 32×8 `db` frame pushes via `POST /api/custom`, sequential: 40 frames in 4.68 s = 8.6 fps average (117 ms per request), worst single request 868 ms. | live clock, 2026-12-17, −66 dBm |
+| F15 | The ESP32 web server handles one request at a time. | src/ServerManager.cpp (WebServer, single-threaded loop) |
 
 ### 1.3 The codebase today
 
@@ -54,229 +62,224 @@ About 2,600 lines of Go (4,750 with tests), module
 | Package | Role today | Problem |
 |---|---|---|
 | `internal/cli` | cobra commands, prompts, clock choice | Commands orchestrate HTTP calls and firmware branching directly. |
-| `internal/device` | AWTRIX and stock HTTP clients, discovery, manifest | Protocol (URLs, JSON shapes), transport (net/http), discovery (network scan) and policy (only-app manifest) are mixed. Payloads are `map[string]any`. |
-| `internal/scene` | Christmas GIF scenes, font, art, GIF codec, heart icon | Pure, but content lives in Go source. Mixes drawing, font, content and GIF encoding. |
+| `internal/device` | AWTRIX and stock HTTP clients, discovery, manifest | Protocol, transport, discovery and policy are mixed. Payloads are `map[string]any`. |
+| `internal/scene` | Christmas GIF scenes, font, art, GIF codec, heart icon | Pure, but content lives in Go source; mixes drawing, font, content and encoding. |
 | `internal/preview` | browser emulator for GIFs | Only plays GIFs; cannot show live apps. |
-| `internal/health`, `internal/doctor` | checks | Mix checks (pure) with IO (exec, HTTP). |
-| `internal/flash` | esptool wrapper, USB port search | Fine; an adapter already. |
+| `internal/health`, `internal/doctor` | checks | Mix pure checks with IO. |
+| `internal/flash` | esptool wrapper, USB port search | Already an adapter. |
 | `internal/tz` | IANA → POSIX TZ | Pure apart from reading zoneinfo files. |
 
 ## 2. Goals and non-goals
 
 ### Goals
 
-1. **Layers with clear dependency direction** (§3). Cores do no IO and
-   import no adapter. Adapters are replaceable and testable with fakes.
+1. **Layers with a clear dependency direction** (§3), enforced by tests.
 2. **Items 1–8 from the first review** (§5).
 3. **`pixie run`**: a host process that runs interactive apps on a clock,
    with button input, sound and sensors (§6).
-4. **Apps**: Snake and a Desktop launcher with icons, written against a
-   sans-IO app interface that also fits networked multiplayer (§7).
-5. **Tests**: every core has table tests with no network; every adapter has
-   tests against fakes (`httptest`, fake runners). `go vet` and `go test
-   ./...` stay green at every commit.
-6. **Shareable**: module renamed to `github.com/connorcarpenter/pixie` so
-   coworkers can `go install` it.
+4. **Apps**: Snake and a Desktop launcher, written against a sans-IO app
+   interface that is deterministic enough for lockstep multiplayer (§7).
+5. **Tests**: cores have table, golden and determinism tests with no IO;
+   adapters are tested against fakes; `go vet` and `go test ./...` pass at
+   every commit.
+6. **Shareable**: module renamed to `github.com/connorcarpenter/pixie`.
 
-### Non-goals (for this spec)
+### Non-goals
 
-- Custom ESP32 firmware. §8 only names the seam that a later firmware
-  target plugs into.
-- Multiplayer gameplay. §7.4 defines the seams (player IDs, a hub port);
-  no multiplayer app ships in this round.
-- Windows and macOS support beyond what works today (Linux first; nothing
-  should gratuitously break macOS).
-- Stock-firmware apps. Stock firmware keeps flash, setup and health only.
+- Custom ESP32 firmware (§8 names the seam only).
+- Multiplayer gameplay. §7.4 defines the seams; no multiplayer app ships.
+- Windows support. Linux first; macOS must keep building.
+- Apps on stock firmware.
 
 ## 3. Layers
 
 ```
               ┌──────────────────────────────────────────┐
-  driving     │ cmd/pixie  →  internal/cli (cobra)       │
-  adapters    └───────────────────┬──────────────────────┘
+  driving     │ cmd/pixie → internal/cli (cobra)         │
+  adapters    │ composition root: builds adapters         │
+              └───────────────────┬──────────────────────┘
                                   │ calls
               ┌───────────────────▼──────────────────────┐
-  application │ internal/app/...  use cases (services)   │
+  use cases   │ internal/usecase/...                     │
               │ setup, message, demo, notify, health,    │
-              │ apps list/stop, run (runtime loop)       │
+              │ apps, clocks, icons, run (runtime)       │
               └───────┬───────────────────────┬──────────┘
                       │ uses                  │ uses
-              ┌───────▼────────┐   ┌──────────▼──────────┐
-  core        │ internal/core  │   │ internal/port       │
-  (sans-IO)   │ pure logic     │   │ interfaces only     │
-              └────────────────┘   └──────────▲──────────┘
+   ┌──────────────────▼─────┐      ┌──────────▼──────────┐
+   │ internal/core  (pure)  │◄─────│ internal/port       │
+   │ internal/apps  (pure)  │      │ interfaces + values │
+   └────────────────────────┘      └──────────▲──────────┘
                                               │ implement
               ┌───────────────────────────────┴──────────┐
   driven      │ internal/adapter/...                     │
-  adapters    │ awtrixhttp, stockhttp, discovery (mdns,  │
-              │ scan), buttons (http callback), emulator │
-              │ (browser), config (file), esptool, ...   │
+  adapters    │ awtrixhttp, stockhttp, buttons, emulator,│
+              │ discovery, config, esptool, sys          │
               └──────────────────────────────────────────┘
 ```
 
-### 3.1 Dependency rules (enforced by a test)
+### 3.1 Dependency rules
 
-- `internal/core/...` imports only the standard library and other
-  `internal/core` packages. It never imports `net`, `net/http`, `os`,
-  `os/exec`, `time.Now`/`time.Sleep` users excepted as values passed in
-  (see §3.2). It never reads the clock or randomness from globals.
-- `internal/port` imports only `internal/core` and the standard library.
-  It holds interfaces and the small value types they need.
-- `internal/app/...` imports `core` and `port`, never `adapter`.
-- `internal/adapter/...` imports `core` and `port`, never `app` or `cli`.
-- `internal/cli` and `cmd/...` are the composition root: they build
-  adapters and pass them to `app` services.
+| Package tree | May import |
+|---|---|
+| `internal/core/...` | standard library (minus the banned list below), `golang.org/x/net/dns/dnsmessage`, other `internal/core` |
+| `internal/apps/...` | standard library (minus banned), `internal/core/...` |
+| `internal/port` | standard library, `internal/core/...` |
+| `internal/usecase/...` | standard library, `core`, `apps`, `port` |
+| `internal/adapter/...` | anything except `usecase`, `cli`, other adapters' internals |
+| `internal/cli`, `cmd/...` | anything |
 
-An `internal/archtest` test parses imports with `go/parser` and fails on any
-violation (including importing `net`, `net/http`, `os`, `os/exec` from
-`core`).
+Banned imports in `core` and `apps`: `net`, `net/http`, `os`, `os/exec`,
+`io/fs` (except via values passed in), `syscall`, `unsafe`, `sync`,
+`crypto/rand`, `math/rand` (v1), `log`, `github.com/...` (any third party
+except dnsmessage in `core/discovery`).
+
+Banned calls in `core` and `apps` (checked on the AST):
+`time.Now`, `time.Since`, `time.Until`, `time.Sleep`, `time.After`,
+`time.Tick`, `time.NewTimer`, `time.NewTicker`, `time.AfterFunc`, and
+package-level `math/rand/v2` functions (`rand.IntN`, `rand.Int`, …);
+`rand.New` and `rand.NewPCG` are allowed. `time.Time` and `time.Duration`
+values are allowed in `core`.
+
+Extra rules for `apps` (lockstep, §7.4): no `float32`/`float64` types or
+literals with a fractional part; no `time.Time` (apps see tick numbers).
+Map iteration order cannot be caught statically without type checking;
+the per-app determinism test (§7.4) catches it in practice.
+
+`internal/archtest` enforces all of the above with `go/parser` and
+`go/ast` and fails with file:line for each violation.
 
 ### 3.2 Sans-IO, concretely
 
-A sans-IO core is a state machine whose inputs and outputs are values:
-
-- Time comes in as a value (`Tick{Now time.Time}` or a `dt`), never from
-  `time.Now()`.
-- Randomness comes from a seeded `*rand.Rand` (math/rand/v2 PCG) owned by
-  the state, seeded by the caller.
-- Effects go out as values (`[]Effect`) that the caller executes: play a
-  sound, switch app, quit.
-- Protocols are split the same way: the AWTRIX protocol package builds
-  `Request{Method, Path, Body}` values and parses response bytes; the
-  transport adapter sends them. This lets the protocol be tested without
-  `httptest`, and lets the same protocol run over HTTP or MQTT.
+- **Time** reaches cores as values. Apps see `Tick{N}` with a fixed tick
+  period declared by the app; only the runtime reads the wall clock.
+- **Randomness** comes from a `*rand.Rand` (math/rand/v2, PCG) owned by
+  the state and seeded through the constructor (`New(seed)`).
+- **Effects** leave as values (`[]Effect`) that the runtime executes.
+- **Protocols**: `core/awtrix` builds `Request{Method, Path, ContentType,
+  Body}` values and parses response bytes; `adapter/awtrixhttp` sends
+  them. The same split applies to stock firmware and mDNS.
 
 ## 4. Packages
 
-Target layout (names are final unless review changes them):
-
 ```
-cmd/pixie/                     main: builds the CLI
+cmd/pixie/                     main
 cmd/gengifs/                   regenerates gifs/ from scenes
 
 internal/core/
-  frame/        Frame (32×8 RGB), Color, drawing (pixel, line, rect, blit,
-                text), diff, encode to []uint32 for `db`
-  font/         pixel fonts (the two existing ones) as data + glyph lookup
-  sprite/       Sprite: frames of pixel art with delays; parse from text
-                format (§5.6); encode to GIF (image/gif is pure, allowed)
-  scene/        Christmas scenes (existing), built on frame/font/sprite
-  input/        Button (Left, Select, Right), Edge (Press, Release),
-                Event{Player, Button, Edge, At}; long-press and repeat
-                detection as a pure state machine
-  appkit/       the interactive App interface, Context, Effect (§7.1)
-  awtrix/       AWTRIX 3 protocol: typed CustomApp, Notification,
-                Settings, Stats, DrawCmd; request builders; response
-                parsers; manifest model (only-apps)
-  stock/        stock firmware protocol: form parse/build, zone table
-  tz/           IANA → POSIX TZ from TZif footer bytes (file read moves out)
-  health/       pure checks: Stats + Env values → []Result
-  discovery/    mDNS query build/parse (x/net/dns/dnsmessage), subnet
-                enumeration from addresses passed in
+  frame/      Frame (32×8 RGB), Color, drawing (pixel, line, rect, blit,
+              text), Equal, Diff (bounding box), Bitmap() []uint32
+  font/       the two existing pixel fonts as data + glyph lookup
+  sprite/     Sprite (frames + delays); .pix parser (§5.6); GIF encode
+              and decode (image/gif is pure)
+  scene/      Christmas scenes, on frame/font/sprite
+  input/      Button, Edge, Event; the press/tap/long-press/repeat state
+              machine (§6.5)
+  appkit/     App interface, Msg, Effect, Registry (§7.1)
+  awtrix/     typed protocol (§5.1), request builders, parsers, the
+              manifest model and its pure decision functions (§5.2, §6.6)
+  stock/      stock protocol: form parse/build, zone table
+  tz/         POSIX TZ from TZif footer bytes
+  health/     pure checks: typed status values → []Result
+  discovery/  mDNS query build/parse, /24 enumeration from given prefixes
+
+internal/apps/                 interactive apps (pure, on appkit)
+  desktop/  snake/  clockface/
 
 internal/port/
-  clock.go      Clock (firmware-agnostic) + AppHost (AWTRIX-only) (§5.4)
-  display.go    Display: Push(Frame) for interactive apps
-  input.go      Input: Events() <-chan input.Event
-  sound.go      Sound: Play(rtttl string)
-  sensors.go    Sensors: Read() (Readings)
-  discover.go   Discoverer: Find(ctx) ([]ClockInfo)
-  config.go     ConfigStore: Load/Save the user config (§5.5)
-  flasher.go    Flasher: Write(parts)
-  hub.go        Hub: multiplayer seam (§7.4), interface only
+  clock.go      Clock, AppHost, ClockOpener (§5.4)
+  runtime.go    Display, Input, Sound, Sensors (§6)
+  discover.go   Discoverer
+  config.go     ConfigStore
+  flasher.go    Flasher
+  hub.go        Hub, Session (§7.4; interface only)
 
-internal/app/
-  setup/ message/ demo/ notify/ health/ apps/ run/ doctor/ flash/
-
-internal/apps/                 interactive apps (sans-IO, on appkit)
-  desktop/ snake/ clockface/
+internal/usecase/
+  setup/ message/ demo/ notify/ health/ apps/ clocks/ icons/ run/
+  doctor/ flash/
 
 internal/adapter/
-  awtrixhttp/   Transport for core/awtrix requests over net/http;
-                implements port.Clock, port.AppHost, port.Display,
-                port.Sound, port.Sensors
-  stockhttp/    implements port.Clock for stock firmware
-  buttons/      HTTP server receiving button_callback POSTs →
-                port.Input
-  emulator/     browser emulator: serves a page, streams frames over SSE,
-                takes keyboard input → port.Display + port.Input +
-                port.Sound (Web Audio) + port.Sensors (fake)
-  discovery/    mDNS (UDP 5353) and /24 scan → port.Discoverer
-  config/       JSON file in os.UserConfigDir()/pixie → port.ConfigStore
-  esptool/      existing flash code → port.Flasher
+  awtrixhttp/   transport for core/awtrix; implements Clock, AppHost,
+                Display, Sound, Sensors; owns the request scheduler (§6.3)
+  awtrixhttp/awtrixtest/  fake AWTRIX clock (moved from devicetest)
+  stockhttp/    Clock for stock firmware (+ stocktest fake)
+  buttons/      HTTP listener for button_callback → Input (§6.4)
+  emulator/     browser emulator: Display, Input, Sound, Sensors (§6.8)
+  discovery/    mDNS over UDP and the /24 HTTP scan → Discoverer
+  config/       JSON file under os.UserConfigDir()/pixie → ConfigStore
+  esptool/      existing flash code → Flasher
   sys/          doctor's exec/group/USB probes
 
-internal/cli/                  cobra commands, prompts; composition root
-internal/archtest/             dependency rule test (§3.1)
-assets/                        firmware, GIFs, icons (*.pix), melodies
+internal/cli/                  cobra commands, prompts, composition root
+internal/archtest/             §3.1 enforcement
+assets/                        firmware, GIFs, icons (*.pix)
 ```
 
-Moving `internal/device`, `internal/scene`, `internal/preview`,
-`internal/health`, `internal/doctor`, `internal/flash` and `internal/tz`
-into this layout is part of the work; their tests move with them and keep
-passing.
+Existing packages move into this layout; their tests move with them and
+keep passing. `internal/app` (singular) is not used, to avoid confusion
+with `internal/apps`.
 
 ## 5. Improvements 1–8
 
 ### 5.1 Typed AWTRIX protocol (item 1)
 
-`core/awtrix` defines structs with `json:",omitempty"` tags for
-`CustomApp` (text, textCase, color, gradient, rainbow, icon, pushIcon,
-repeat, duration, scrollSpeed, effect, overlay, draw, lifetime, save, …),
-`Notification` (adds hold, sound, rtttl, …), `Settings` (ATRANS, TIM, DAT,
-HUM, TEMP, BAT, BLOCKN, TMODE, TFORMAT, DFORMAT, CEL, SOM, BRI, ABRI, …)
-and `Stats`.
+`core/awtrix` defines `CustomApp`, `Notification`, `Settings`, `Stats` and
+`DevConfig` (the `/dev.json` document) as structs with `json` tags.
+Pointer fields (`*bool`, `*int`) are used wherever the zero value must be
+sendable (for example `ATRANS: false`). `Settings` and `DevConfig` keep
+unknown fields (`Extra map[string]json.RawMessage`, merged on marshal) so
+a read-modify-write never drops settings pixie does not know.
 
-Pointer fields (`*bool`, `*int`) are used where the zero value is
-meaningful and must be sent (for example `ATRANS: false`).
+`DrawCmd` is a closed sum type with `MarshalJSON` producing
+`{"db":[x,y,w,h,[...]]}` and friends. A builder rejects draw arrays whose
+JSON exceeds 6 KB (F2 limit is 8 KB for the whole document).
 
-`DrawCmd` is a sum type with a `MarshalJSON` that produces
-`{"db": [x, y, w, h, [...]]}` etc.
-
-Request builders return `Request{Method, Path string; Body []byte;
-ContentType string}`. Parsers take `[]byte` and return typed values.
-No `map[string]any` crosses a package boundary.
+Request builders return `Request`; parsers take `[]byte`. No
+`map[string]any` crosses a package boundary.
 
 ### 5.2 Only-app manifest (item 2)
 
-Already implemented in `internal/device` (commit e2b6cfd). It moves:
+Behaviour from commit e2b6cfd is kept and moved:
 
-- The manifest model and the decision logic (given manifest, settings and
-  an operation, return the new manifest and the settings to write) move to
-  `core/awtrix` as a pure function.
-- `app/apps` uses it through `port.AppHost`.
-- New command `pixie apps list` shows the pixie apps on the clock (from the
-  manifest plus `GET /api/loop`, which lists apps in rotation) and which
-  ones are "only".
-- `pixie apps stop <name>` replaces the per-command `stop` subcommands;
-  `demo stop` and `message stop` stay as aliases.
-
-The manifest also records `run` sessions (§6.4).
+- `core/awtrix.Manifest` (JSON in `/pixie.json` on the clock):
+  ```json
+  {"only": ["message"],
+   "run": {"owner": "host:pid", "since": "RFC3339",
+           "blockn_before": false, "callback_before": ""}}
+  ```
+- Pure functions decide, given the manifest, current settings and an
+  operation (show only / show shared / stop / run start / run end), the
+  new manifest and the settings to write. A clock without a manifest is
+  seeded from its settings (rotation off ⇒ legacy `pixie` demo).
+- Writes are read-modify-write with no lock on the clock. Races are
+  limited by §6.6 (a second `run` refuses to start) and are otherwise
+  accepted: two people running `message` at the same moment on one clock
+  is out of scope.
+- `pixie apps list` shows custom apps in rotation (`GET /api/loop`) and
+  marks pixie's and "only" ones. `pixie apps stop <name>` replaces the
+  per-command `stop`s; `demo stop` and `message stop` stay as aliases.
 
 ### 5.3 No reboot for icons (item 3)
 
-Icons are uploaded as `/ICONS/<app>-<hash>.gif` where hash is the first 8
-hex chars of SHA-256 of the GIF. A changed icon gets a new file name, so the
-GIF player never serves a stale cached file and no reboot is needed. After
-switching the app to the new icon, older `/ICONS/<app>-*.gif` files are
-deleted. `demo` and `message` stop rebooting.
-
-Risk: if the firmware caches by file name only within one boot and still
-misbehaves with many files, we fall back to reboot. Verified on the real
-clock during implementation; the plan has an explicit check.
+Icons are uploaded as `/ICONS/<app>-<hash8>.gif` (first 8 hex chars of
+SHA-256). A changed icon is a new file name, so F13 does not apply and
+`demo`/`message` stop rebooting. After the app points at the new icon,
+other `/ICONS/<app>-*.gif` files and legacy `/ICONS/<app>.gif` are
+deleted. Hardware check H3 (§11.2) confirms; if the firmware still shows
+stale icons, the reboot stays and this item is dropped.
 
 ### 5.4 Firmware ports (item 4)
 
 ```go
-// port.Clock: what every firmware can do.
+// port.Clock: what both firmwares do. Adapters hide the differences
+// (AWTRIX: POSIX TZ + NTP; stock: fixed offset table).
 type Clock interface {
-    Info(ctx) (ClockInfo, error)          // kind, version, host, name
-    Health(ctx) ([]health.Result, error)
-    SetTime(ctx, tz.Zone, now time.Time) error
-    SetDisplayFormat(ctx, Format) error   // 12/24h, date order, °F/°C, SOM
+    Info(ctx) (ClockInfo, error)          // kind, version, host, id, name
+    Status(ctx) (ClockStatus, error)      // typed raw values for checks
+    SetZone(ctx, tz.Zone) error
+    SetFormat(ctx, DisplayFormat) error   // 12/24 h, date order, °F/°C, week start
 }
 
-// port.AppHost: firmware that runs custom apps (AWTRIX 3 only).
+// port.AppHost: AWTRIX 3 only.
 type AppHost interface {
     Clock
     ShowApp(ctx, name string, app awtrix.CustomApp, icon []byte, only bool) error
@@ -284,153 +287,251 @@ type AppHost interface {
     ListApps(ctx) ([]AppInfo, error)
     Notify(ctx, awtrix.Notification) error
 }
+
+type ClockOpener interface {
+    Open(ctx, Target) (Clock, error)      // Target: --ip, --clock, or default
+}
 ```
 
-Use cases ask a `ClockOpener` for a `Clock` and type-assert to `AppHost`
-when they need apps, returning one shared error
-(`ErrNeedsAwtrix`) with the flash hint. No command branches on `Kind`
-itself.
+`core/health` turns `ClockStatus` (and a separately gathered local `Env`:
+time-API reachability, host time zone) into `[]Result`. Use cases that
+need apps call `usecase.NeedAppHost(clock)`, which returns `ErrNeedsAwtrix`
+with the flash hint. No use case branches on firmware kind.
 
-### 5.5 Discovery and remembered clock (item 5)
+### 5.5 Discovery and remembered clocks (item 5)
 
-Order of lookup when no `--ip` is given:
+Lookup when no `--ip` is given:
 
-1. The remembered clock from config, if it answers `Info` within 1 s.
-2. mDNS: query `_awtrix._tcp.local` PTR on 224.0.0.5353 for 1.5 s.
-3. The existing /24 HTTP scan (stock firmware does not do mDNS).
+1. `--clock <name>` or the config's default clock, if `Info` answers
+   within 1 s.
+2. mDNS: a one-shot query for `_awtrix._tcp.local` PTR sent from an
+   ephemeral UDP port to `224.0.0.251:5353` (QU bit set, so responders
+   may answer unicast; this coexists with avahi). Wait 1.5 s. If a
+   remembered clock's `id` (TXT `id`) appears at a new address, the config
+   is updated.
+3. The /24 HTTP scan (stock firmware has no mDNS).
 
-Config file: `$XDG_CONFIG_HOME/pixie/config.json` (via
-`os.UserConfigDir`):
+Config, `os.UserConfigDir()/pixie/config.json`, written atomically
+(temp file + rename):
 
 ```json
-{ "clocks": [ {"name": "awtrix_0e3e64", "host": "10.4.102.30", "kind": "awtrix3"} ],
-  "default": "awtrix_0e3e64" }
+{ "clocks": [ {"id": "awtrix_0e3e64", "name": "awtrix_0e3e64",
+               "host": "10.4.102.30", "kind": "awtrix3"} ],
+  "default": "awtrix_0e3e64",
+  "scores": { "snake": 12 } }
 ```
 
-- After any successful command, the clock used is saved as default.
-- `--clock <name>` picks a remembered clock by name.
-- `pixie clocks` lists remembered clocks; `pixie clocks forget <name>`.
-- If a remembered clock moved IP, mDNS finds it by `id` and the config is
-  updated.
+- After a command succeeds, the clock it used becomes the default.
+- `pixie clocks` lists remembered clocks; `pixie clocks forget <name>`;
+  `pixie clocks rename <old> <new>`.
 
 ### 5.6 Content as data (item 6)
 
-A text format for pixel art, `.pix`:
+`.pix`, a text format for pixel art:
 
 ```
-# heart, 8x8
-palette: . = #000000, r = #E60028, p = #FF5A96, w = #FFDCEB
-size: 8x8
-
+# heart
+size 8x8
+palette . #000000
+palette r #E60028
+palette p #FF5A96
 frame 450ms
 ........
 .rr.rr..
-...
+(8 rows per frame)
 frame 120ms
 ...
 ```
 
-- `core/sprite` parses it (pure, from `[]byte`) and encodes GIFs.
-- Built-in icons live in `assets/icons/*.pix`, embedded with `embed`.
-- User icons: `$XDG_CONFIG_HOME/pixie/icons/*.pix` and `*.gif`, overriding
+Rules: one palette key per line, single printable non-space char; `.` is
+transparent when blitted onto a frame and black when encoded to GIF; rows
+must have exactly `width` chars; at least one frame; delays 10–10000 ms.
+Parse errors carry line numbers.
+
+- Built-in icons: `assets/icons/*.pix`, embedded.
+- User icons: `os.UserConfigDir()/pixie/icons/*.pix|*.gif`, overriding
   built-ins by name.
-- `--icon heart` resolves through this registry; `--icon ./file.gif` or
-  `./file.pix` loads a path.
-- `pixie icons list` and `pixie icons preview <name>`.
-- The existing Christmas scenes stay in Go (they are generated, not
-  drawn), but their figure art moves to `.pix` files.
-- `--preview` works for `message` too: the emulator renders the text with
-  pixie's font (approximation of AWTRIX's font, documented as such).
+- `--icon heart` resolves through the registry; a value containing `/` or
+  ending in `.gif`/`.pix` is a path.
+- `pixie icons list`, `pixie icons show <name>` (emulator).
+- The Christmas figure art moves to `.pix`; scene generation stays Go.
+- `message --preview` renders the text with pixie's font in the emulator,
+  labelled as an approximation of the AWTRIX font.
 
 ### 5.7 Long-running mode (item 7)
 
-`pixie run` (§6). `lifetime` is set on every app pushed by `run` so the
-clock drops it if pixie dies without cleanup. MQTT is not required; the
-transport seam (§3.2) leaves room for an MQTT transport later.
+`pixie run` (§6). MQTT is not required; the protocol/transport split
+leaves room for an MQTT transport later.
 
 ### 5.8 Notify and tests (item 8)
 
-- `pixie notify <text> [--icon] [--color] [--rainbow] [--sound|--rtttl]
-  [--hold] [--duration]`: a one-off notification, not saved.
-- Tests for every use case with fakes; `devicetest` fakes move to
-  `internal/adapter/awtrixhttp/awtrixtest` and grow the endpoints used
-  (`/api/notify`, `/api/loop`, `/api/rtttl`, `/dev.json`, `BLOCKN`).
+- `pixie notify <text> [--icon] [--color|--rainbow] [--rtttl|--sound]
+  [--hold] [--duration]`, a one-off notification.
+- The fake AWTRIX clock grows `/api/notify`, `/api/loop`, `/api/rtttl`,
+  `/dev.json`, `BLOCKN`, a configurable per-request delay, and request
+  recording, so use cases and the runtime are tested without a clock.
 
-## 6. `pixie run`: the runtime
+## 6. `pixie run`
 
-### 6.1 What it does
-
-```
-pixie run [app]   # default app: desktop
-  --ip / --clock  # which clock
-  --emulator      # run in the browser emulator instead of a clock
-  --fps N         # cap, default from §9.1
-```
-
-1. Open the clock (`AppHost`), or the emulator.
-2. Prepare input (§6.3).
-3. Register `pixie-run` as an only-app in the manifest (turns off rotation
-   and built-in apps) and set `BLOCKN: true`.
-4. Loop: feed events and ticks to the app core; when the frame changed,
-   push it; execute effects.
-5. On exit (Ctrl+C, app `Quit` effect, or error): delete the `pixie-run`
-   app, restore `BLOCKN` to its prior value, remove `pixie-run` from the
-   manifest (which restores rotation if it was the last only-app).
-
-### 6.2 The loop (application layer, `app/run`)
+### 6.1 Command
 
 ```
-for {
+pixie run [app]          # default: desktop
+  --ip / --clock         # which clock
+  --emulator             # browser emulator instead of a clock
+  --listen ADDR          # button listener, default <routed-local-ip>:7311
+  --yes                  # do not ask before changing /dev.json and rebooting
+  --force                # take over a run another host left behind
+pixie run --reset        # restore a clock after a crashed run (§6.6)
+```
+
+### 6.2 Display: frames as notifications
+
+Frames are pushed as notifications (F3), not as a custom app:
+
+```json
+{"draw":[{"db":[0,0,32,8,[...]]}], "stack": false, "duration": 3,
+ "hold": false}
+```
+
+- Each push replaces the previous notification and restarts its 3 s
+  timer. While the frame is unchanged, the runtime re-sends it every 1 s
+  as a keepalive.
+- If pixie dies, the last frame expires within 3 s and the clock shows its
+  normal apps again. This replaces `lifetime` (F11).
+- Notifications are never saved, so there is no flash wear (F1).
+- Rotation and built-in apps are not touched.
+- Hardware check H1 (§11.2) confirms that a replaced notification does
+  not flicker, replay a transition, or re-trigger sound. If it fails, the
+  fallback is a custom app with `save` absent, rotation off via the
+  manifest, `/api/switch` to it, and crash cleanup by `--reset` only;
+  the spec is updated before that code is written.
+
+### 6.3 Scheduling requests to the clock (F15)
+
+`adapter/awtrixhttp` owns one sender goroutine and one HTTP keep-alive
+connection per clock. Everything that talks to the clock during `run`
+goes through it:
+
+| Kind | Policy | Priority |
+|---|---|---|
+| frame | single-slot mailbox: a newer frame replaces an unsent one | 2 |
+| sound | queue of 1; a newer sound replaces an unsent one | 1 (first) |
+| sensors | `GET /api/stats` at most every 10 s, skipped if a frame is waiting | 3 |
+
+The app loop never blocks on the clock. The sender reports
+`PushStarted`/`PushDone` to the loop (for §6.7 stall handling).
+
+Sound is attached to the next frame's notification as `rtttl` when one is
+pending; otherwise sent with `POST /api/rtttl`. Hardware check H2 decides
+between "attach" and "always separate".
+
+### 6.4 Input: the button callback
+
+1. `run` computes the callback URL: the local IP that routes to the clock
+   (UDP "connect" to the clock, no packets sent), port from `--listen`
+   (default 7311), and a random 128-bit token path:
+   `http://10.4.102.7:7311/b/<token>`. The token is kept in config per
+   clock so the URL is stable across runs on the same host and network.
+2. `run` reads `/dev.json`. If it does not parse, `run` stops with an
+   error and changes nothing. Otherwise it saves a backup as
+   `/dev.json.pixie-bak` (first time only), sets `button_callback` (keeping
+   every other key, §5.1) and records the previous value in the manifest's
+   `run.callback_before`.
+3. Because `/dev.json` is read at boot (F6), `run` reboots the clock after
+   changing it. It asks first unless `--yes`.
+4. On exit, `run` restores `button_callback` to `callback_before`
+   (normally absent) and reboots again, because a callback to a host that
+   is gone blocks the clock for the TCP connect timeout on every press and
+   release (F5). Hardware check H4 measures that stall; if it is short
+   (< 300 ms), the restore-and-reboot on exit becomes opt-in
+   (`--restore-callback`), and the spec is updated.
+5. The listener binds only the routed local address, accepts only
+   `POST /b/<token>`, bodies ≤ 64 bytes, and source IP equal to the clock;
+   read timeout 2 s. Anything else gets 404 and is dropped. (The LAN is
+   trusted for availability; the token stops casual spoofing.)
+6. If another host's callback is configured (`callback_before` is a URL
+   that is not ours and a non-stale run entry exists), `run` refuses
+   unless `--force` (§6.6).
+
+### 6.5 Button semantics
+
+`core/input` turns raw edges into events, with the runtime's clock
+supplying times:
+
+- Left, Right: `Press` on press (sent immediately), `Repeat` every 150 ms
+  after 400 ms held, `Release`.
+- Select: nothing on press. `Tap` on release before 600 ms. At 600 ms held
+  the runtime consumes `LongPress` itself: inside an app it returns to the
+  Desktop; inside the Desktop it does nothing. Apps never see Select
+  `Press` or `LongPress`.
+
+Each event carries `Player` (0 locally) and the tick number `T` at which
+the runtime applies it (§7.4). It carries no wall time.
+
+### 6.6 Run state, concurrency and crash recovery
+
+- Start: read the manifest. If `run` exists and is **live** (`/api/stats`
+  `app` is `"Notification"`), refuse unless `--force`. If it exists and is
+  stale, recover it (below) first.
+- Start writes `run = {owner, since, blockn_before, callback_before}`,
+  sets `BLOCKN: true`, then configures the callback (§6.4).
+- Clean exit (Ctrl+C, `Exit` effect, push failures for 5 s): stop pushing,
+  restore `BLOCKN` to `blockn_before`, restore the callback (§6.4),
+  delete `run` from the manifest. Each step is attempted even if an
+  earlier one fails; failures are printed with the `--reset` hint.
+- Crash: the display recovers by itself (§6.2), but `BLOCKN` (persisted,
+  F7) keeps the buttons dead and the callback may stall the clock (F5).
+  Recovery:
+  - `pixie run --reset` performs the clean-exit restore from the manifest.
+  - Every pixie command that opens an AppHost checks for a stale `run`
+    entry and, if found, prints one line and performs the same restore.
+  - `run` prints "If pixie crashes, run: pixie run --reset" at start.
+  - The clock can always be recovered without pixie by the web UI
+    (settings page) or by reflashing; documented in the README.
+
+### 6.7 The loop (`usecase/run`)
+
+```
+loop:
   select {
-  case ev := <-input.Events(): effects = app.Update(ctx, ev)
-  case now := <-ticker:          effects = app.Update(ctx, Tick{now})
-  case <-sensorsTicker:          effects = app.Update(ctx, Sensors{...})
-  case <-ctx.Done():             cleanup; return
+  case raw  := <-input.Raw():   events := buttons.Feed(raw, now)
+                                for ev in events: apply(ev)   // immediately
+  case <-tick:                  if !stalled { app.Update(Tick{N}); N++ }
+  case r := <-sensors:          app.Update(Sensors{...})
+  case s := <-sender.Status():  stalled = s.InFlight > 250ms
+  case <-ctx.Done():            cleanup; return
   }
-  execute(effects)
-  if f := app.View(); f != last && pushAllowed() { display.Push(f) }
-}
+  run effects; if View changed → sender.Frame(f)
 ```
 
-- The loop is single-goroutine; the app is never called concurrently.
-- Frame pushes are rate-limited to the measured maximum (§9.1); frames
-  produced faster are coalesced (only the newest is sent).
-- Push errors are retried with backoff; after 5 s of failures `run` exits
-  with an error and runs cleanup best-effort.
-- The loop is tested with a fake display, fake input and a fake ticker,
-  with no real time.
+- One goroutine calls the app; the app is never called concurrently.
+- Input is applied on arrival, not on the next tick.
+- **Stall pause**: while a push has been in flight > 250 ms, ticks are not
+  delivered to the app (the game freezes with the display instead of
+  moving blind). Input still updates state.
+- The app's tick period comes from the app (`App.TickEvery()`), and the
+  runtime clamps it to ≥ 125 ms (8 fps, F14) for apps whose frames change
+  every tick.
+- Tested with fake time, fake input and a fake sender that can be made
+  slow.
 
-### 6.3 Input
+### 6.8 Emulator
 
-The clock POSTs button events to a URL. `run` needs that URL to reach it:
+`--emulator` serves a page that draws frames streamed over Server-Sent
+Events, maps keys (←, ↓/Enter/Space as Select, →) to raw button edges
+posted back, plays RTTTL with Web Audio, and returns fixed sensor values.
+It implements the same ports, so Snake and the Desktop run unchanged. The
+existing GIF preview becomes a mode of the emulator.
 
-- `adapter/buttons` listens on `:0` (or `--listen`) and reports its URL
-  using the local address that routes to the clock (UDP dial trick, no
-  packets sent).
-- `pixie run` checks `/dev.json`. If `button_callback` is missing or
-  different, it asks once (`--yes` skips) and writes it, then reboots the
-  clock. A fixed port (`--listen :7311`, default 7311) keeps the URL stable
-  across runs so the reboot happens only the first time.
-- When pixie is not running, the clock's POSTs fail fast (connection
-  refused) and the clock behaves normally. Verified in implementation: the
-  firmware's `http.POST` blocking time when the host is down must not stall
-  the clock noticeably; if it does, `run` clears `button_callback` on exit
-  (which needs a reboot) and the spec is updated.
-- Only POSTs from the clock's IP are accepted.
-- `core/input` turns raw press/release into events: Press, Release,
-  LongPress (≥ 600 ms), Repeat (every 150 ms after LongPress).
+### 6.9 Latency
 
-### 6.4 Crash safety
-
-If pixie is killed, `pixie-run` stays registered and `BLOCKN` stays on.
-Mitigations:
-
-- Every pushed frame sets `lifetime: 5` (seconds), so the app disappears
-  5 s after the last push.
-- The manifest stores `run: {blockn_before: bool, since: time}`.
-- Every pixie command that opens an AppHost checks for a stale run entry
-  (no app named `pixie-run` present) and restores `BLOCKN` and rotation,
-  printing one line.
+Button press → clock's blocking POST to pixie (~20–60 ms) → applied on
+arrival → frame push (~117 ms average, up to ~900 ms on spikes) →
+displayed. Expected: **150–250 ms typical, up to ~1 s on spikes**.
+That is playable for Snake at ≤ 6 moves/s; §7.3 is set accordingly.
+Every press and release also stalls the clock's own rendering for one
+round trip (F5); with a host on the LAN that is tens of milliseconds.
 
 ## 7. Apps
 
@@ -438,152 +539,163 @@ Mitigations:
 
 ```go
 type App interface {
-    // Init returns the first effects (e.g. sound). Called once.
-    Init(ctx Context) []Effect
-    // Update handles one message. Messages: input.Event, Tick, Sensors,
-    // Resumed, and app-specific values from Effect results.
-    Update(ctx Context, msg Msg) []Effect
-    // View draws the current state. Must be pure and cheap.
-    View(f *frame.Frame)
+    TickEvery() int                // ms between Ticks (runtime clamps)
+    Init() []Effect
+    Update(msg Msg) []Effect
+    View(f *frame.Frame)           // draws into f; pure and cheap
 }
 
-type Context struct {
-    Rand  *rand.Rand   // seeded per app instance
-    Now   time.Time    // time of the message
-    Size  image.Point  // 32×8
-}
+type Msg interface{ msg() }
+// Tick{N int}; input.Event; Sensors{Lux, TempC, Humidity int};
+// WallTime{Hour, Minute, Second int} (non-deterministic, §7.4);
+// Resumed{}; Stored{Key string; Value []byte} (response to Load)
 
 type Effect interface{ effect() }
-// PlaySound{RTTTL}, Launch{AppID}, Exit{}, SetBrightness{N},
-// Persist{Key, Value} (high score), Log{Msg}
+// PlaySound{RTTTL}, Launch{ID}, Exit{}, SetBrightness{Level 0–255},
+// Store{Key, Value []byte}, Load{Key}, Log{Text}
+
+type Info struct {
+    ID, Name      string
+    Icon          sprite.Sprite
+    Deterministic bool            // false if it uses WallTime or Sensors
+    New           func(seed uint64) App
+}
 ```
 
-Apps are registered in an `appkit.Registry` with `{ID, Name, Icon
-sprite.Sprite, New func(seed uint64) App}`.
+`appkit.Registry` holds `Info`s in a fixed order. The runtime handles
+`Launch`, `Exit` (back to Desktop, or ends `run` from the Desktop),
+`Store`/`Load` (config `scores` and per-app data), and the long-press
+return (§6.5).
 
 ### 7.2 Desktop
 
-The launcher shown by `pixie run` with no app.
-
-- Shows up to 3 app icons (8×8) at a time with the selected one centered
-  and highlighted; the app name scrolls under... (the screen is 8 px tall,
-  so instead: the selected icon is at the left, its name scrolls to its
-  right).
-- Left/Right move the selection with a slide animation (150 ms).
-- Select launches the app (`Launch` effect). The runtime swaps the active
-  app and sends `Resumed` to the desktop when that app exits.
-- Long-press Select inside any app returns to the desktop (handled by the
-  runtime, not the app, so every app gets it for free).
-- Icons come from the registry (§5.6). Entries: Snake, Clock face, plus a
-  "Quit" entry that ends `run`.
+- Layout: selected app's icon at x 0–7; its name in pixie's small font at
+  x 9–31, scrolling if it does not fit, static if it does.
+- Left/Right (and Repeat) move the selection, wrapping, with a 150 ms
+  slide of the icon.
+- Select Tap launches the selected app; the Desktop gets `Resumed` when
+  the app exits.
+- Entries: every registered app except the Desktop, then "Quit", which
+  ends `run`.
 
 ### 7.3 Snake
 
-- 32×8 board, wraps at edges (8 rows is too short for walls to be fun).
-- Controls: Left turns counter-clockwise, Right turns clockwise (relative
-  steering; three buttons cannot do 4-way absolute).
-- Speed starts at 4 moves/s, +0.25 per food, max 8 (§9.1).
-- Food is placed with `ctx.Rand` on a free cell.
-- Death on self-collision: flash, death sound, score shown, Select restarts.
-- High score persisted with `Persist` (stored by the runtime in config).
-- Sounds: short RTTTL blip on eat, falling tune on death. Sound effects are
-  rate-limited by the runtime (one in flight).
+- 32×8 board, wrapping at the edges.
+- Left turns counter-clockwise, Right turns clockwise (relative steering).
+  At most one turn per tick is applied; a second turn in the same tick is
+  queued for the next (one slot).
+- Speed: tick period starts at 300 ms (3.3 moves/s) and drops by 10 ms
+  per food to a minimum of 170 ms (≈ 6 moves/s). Integer milliseconds
+  only.
+- Start length 3, heading right, at row 3.
+- Food: a random free cell from the app's own `*rand.Rand`. If no cell is
+  free, the player wins.
+- Death on self-collision: the body blinks for 1 s, death sound, then the
+  score (length − 3) and best score are shown; Select Tap restarts.
+- Best score: `Load{"snake.best"}` at Init, `Store` on a new best.
+- Sounds: one short RTTTL on eat, one on death.
 
-### 7.4 Multiplayer seams (no multiplayer app yet)
+### 7.4 Determinism and multiplayer seams
 
-- `input.Event` carries `Player int` (0 for the local clock).
-- `appkit.Context` gets `Players []PlayerID` (length 1 today).
+Lockstep model: every participant runs the same app with the same seed
+and applies the same ordered stream of `(T, Player, Event)`; ticks are
+numbered, not timed. To make that possible now:
+
+- Apps see no wall time and no floats (§3.1); `Tick{N}` carries a number.
+- Input events carry the tick `T` at which they apply. Locally the
+  runtime stamps the current tick. In multiplayer, the hub assigns `T`
+  and a total order, and the runtime advances tick N only when the hub
+  says N is complete.
+- The Select long-press and Desktop navigation are runtime state outside
+  the app, so they never enter the replicated stream.
+- `Deterministic: false` apps (Clock face) are single-player only.
 - `port.Hub` (interface only):
   ```go
   type Hub interface {
-      Join(ctx, room string) (Session, error)
+      Join(ctx context.Context, room string, app string, seed uint64) (Session, error)
   }
   type Session interface {
-      Send(input.Event) error            // local inputs to the room
-      Events() <-chan input.Event        // everyone's inputs, ordered
+      Send(ev input.Event) error             // local input
+      Steps() <-chan Step                    // Step{T int; Events []input.Event}
       Close() error
   }
   ```
-  The intended model is deterministic lockstep: every client runs the same
-  sans-IO app with the same seed and applies the same ordered input
-  stream. This is why apps must be pure and seeded (§3.2), and why the
-  spec forbids reading time or randomness inside apps.
-- A determinism test runs Snake twice with the same seed and inputs and
-  compares every frame.
+- Each deterministic app has a test that runs it twice with the same seed
+  and input script and compares every frame, and once with a different
+  seed to prove the seed matters.
 
 ### 7.5 Clock face
 
-A minimal example app: time (from `ctx.Now` in the configured zone),
-brightness follows `Sensors.Lux`. Proves the sensors path.
+Shows `WallTime` (sent by the runtime every second, in the clock's
+configured zone) and adjusts brightness from `Sensors.Lux` via
+`SetBrightness`. `Deterministic: false`. It exists to prove the sensors
+and brightness paths.
 
 ## 8. Firmware seam (later)
 
-The app cores are pure Go and depend only on `core`. A later firmware
-target can either:
+App cores depend only on `core`. A later firmware target can port chosen
+cores to C++ inside an AWTRIX fork, or add a fast "remote display"
+protocol (UDP frames and button events) to a fork and replace the
+`Display`/`Input` adapters. Nothing in this round depends on which.
 
-- port selected cores to C++ inside an AWTRIX fork, or
-- run a thin "remote display" protocol in an AWTRIX fork (UDP frames,
-  button events back) and keep the cores in Go, replacing
-  `adapter/awtrixhttp`'s Display/Input with a faster adapter.
+## 9. Limits
 
-Nothing in this round depends on which.
-
-## 9. Performance and limits
-
-### 9.1 Frame rate
-
-Measured on the real clock (2026-12-17, Wi-Fi −66 dBm): sequential
-full-frame `db` pushes via `POST /api/custom`, about 2.3 KB of JSON each,
-averaged **8.6 fps**, with the slowest single request taking **868 ms**.
-
-Consequences:
-
-- Default push cap: 8 fps. Requests are strictly sequential (one in
-  flight); the ESP32 web server handles one connection at a time.
-- Snake's speed range is 4–8 moves/s, not 5–12 (§7.3).
-- Smaller payloads should be faster. The runtime sends the smaller of a
-  full `db` frame and a diff (`db` of the bounding box of changed pixels).
-  The plan includes a benchmark of diff pushes; if they are not faster,
-  diffs are dropped to keep the code simple.
-- Spikes of up to ~0.9 s happen. Coalescing (only the newest frame is
-  sent) keeps the display from falling behind; game logic runs on host
-  ticks, not on push completion, so a spike drops frames but never slows
-  the game.
-
-### 9.2 Latency budget
-
-Button → host (HTTP POST over Wi-Fi) + update + push (HTTP POST) ≈
-30–100 ms. Acceptable for Snake at ≤ 8 moves/s; frame-push spikes (§9.1) add
-occasional visible stutter that the design tolerates but cannot remove.
+- Push rate ~8 fps average, spikes to ~0.9 s (F14). Default frame cap:
+  8 fps. Pushes are strictly sequential (F15).
+- Smaller payloads may be faster: the sender sends a `db` of the changed
+  bounding box when it is smaller than half the frame; hardware check H5
+  benchmarks this and the render cost of draw payloads. If diffs are not
+  faster, they are removed.
+- Draw JSON is capped at 6 KB (F2).
 
 ## 10. Compatibility and migration
 
-- Module path changes to `github.com/connorcarpenter/pixie`.
-- Existing commands keep their names and flags: `flash`, `setup`, `demo`,
-  `demo stop`, `message`, `message stop`, `device health`, `doctor`.
-- Clocks set up by older pixie (no manifest) keep working (§5.2 seeding).
-- Icon files from older pixie (`/ICONS/pixie.gif`, `/ICONS/message.gif`)
-  are cleaned up by `apps stop`.
+- Module path: `github.com/connorcarpenter/pixie`. README install lines
+  change accordingly.
+- Commands keep their names and flags: `flash`, `setup`, `demo`, `demo
+  stop`, `message`, `message stop`, `device health`, `doctor`. New:
+  `notify`, `apps list|stop`, `clocks`, `icons`, `run`.
+- Clocks set up by older pixie (no manifest) keep working (§5.2).
+- Legacy icon files (`/ICONS/pixie.gif`, `/ICONS/message.gif`) are deleted
+  by `apps stop` and replaced on the next `demo`/`message`.
+- Existing tests are moved, not dropped; a test may be rewritten only if
+  the behaviour it checks moved to another layer, and the plan names it.
 
-## 11. Testing strategy
+## 11. Testing
 
-- Core: table tests, golden frames (frames rendered as text art in
-  testdata), determinism tests for apps.
-- Protocol: request builders compared to expected JSON; parsers fed real
-  captured responses (stats from the live clock in testdata).
-- Adapters: `httptest` fakes for AWTRIX and stock; a fake UDP responder for
-  mDNS; temp dirs for config.
-- Application: use cases with in-memory port fakes.
-- Architecture: `archtest` (§3.1).
-- Manual checks on the real clock, listed in the plan, for the facts that
-  only hardware can confirm (§5.3 icon caching, §6.3 callback behaviour,
-  §9.1 frame rate).
+### 11.1 Automated
+
+- Core: table tests; golden frames as text art in testdata; .pix parser
+  errors with line numbers.
+- Apps: determinism tests (§7.4); scripted play tests (Snake eats, turns,
+  dies, wins on a tiny board; Desktop launches and resumes).
+- Protocol: builders compared with expected JSON; parsers fed captured
+  responses (stats from the real clock in testdata).
+- Adapters: fake AWTRIX and stock clocks (`httptest`), fake mDNS
+  responder on loopback, temp-dir config, button listener tests (token,
+  source IP, size limits).
+- Use cases and the runtime: in-memory port fakes, fake time, a slow fake
+  sender.
+- `internal/archtest` (§3.1).
+
+### 11.2 Hardware checks (owned by the plan, done on the real clock)
+
+| ID | Check | Decides |
+|---|---|---|
+| H1 | Notification frames at 8 fps with `stack:false`: no flicker, no transition, no re-sound; expiry returns to apps in ≈3 s. | §6.2 approach vs fallback |
+| H2 | `rtttl` on a replacing notification plays once and is not cut by the next frame. | §6.3 sound attach vs separate |
+| H3 | Hash-named icons show the new icon without reboot. | §5.3 |
+| H4 | With `button_callback` pointing at an unreachable host: stall per press. Also confirm `/dev.json` is read only at boot (F6). | §6.4 step 4 |
+| H5 | Diff (`db` bounding box) push rate vs full frame. | §9 diffs |
+| H6 | `BLOCKN` blocks long and double Select (F7) and survives reboot. | §6.6 wording |
+
+Each result is recorded in this spec (§1.2 table) before the dependent
+code is merged.
 
 ## 12. Open questions
 
-1. Does replacing a custom app's `draw` at ~8 Hz flicker? (The benchmark
-   ran on the real clock, but nobody watched the display; check visually.)
-2. Does the firmware's blocking `http.POST` to a dead callback host stall
-   button handling or rendering? (§6.3.)
-3. Should the Desktop also list saved non-interactive apps (`message`,
-   `demo`) so they can be shown from it? Proposed: not now.
+1. Should the Desktop also list saved non-interactive apps (`message`,
+   `demo`) to show them? Proposed: not now.
+2. A Raspberry Pi as a permanent host would make the callback stall moot
+   (the host is always up). Worth documenting as the recommended setup
+   once `run` works.
