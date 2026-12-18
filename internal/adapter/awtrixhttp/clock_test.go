@@ -325,7 +325,9 @@ func TestRebootGivesUpWhenContextEnds(t *testing.T) {
 	tctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	err := c.Reboot(tctx)
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "503") || calls == 0 {
+	// The last poll may itself hit the deadline under load, so the last
+	// error is a 503 or that timeout.
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "last error") || calls == 0 {
 		t.Errorf("err = %v, calls = %d", err, calls)
 	}
 }

@@ -41,6 +41,9 @@ type Awtrix struct {
 	NotifyLimit int
 	// Fail answers 500 to requests whose "METHOD path" is in it.
 	Fail map[string]bool
+	// Gate, if set, holds every request until it can receive from Gate
+	// (or the client gives up). Set it under Lock.
+	Gate chan struct{}
 }
 
 // NewAwtrix starts a fake AWTRIX 3 clock with default settings and no
@@ -92,14 +95,26 @@ func (f *Awtrix) Icons() []string {
 }
 
 func (f *Awtrix) serve(w http.ResponseWriter, r *http.Request) {
+	// Read the body first: the server notices a client hanging up (and
+	// cancels r.Context) only once the body is consumed.
+	body, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.Calls = append(f.Calls, r.Method+" "+r.URL.RequestURI()) // on arrival
+	gate := f.Gate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if f.Delay > 0 {
 		time.Sleep(f.Delay)
 	}
-	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := r.Method + " " + r.URL.Path
-	f.Calls = append(f.Calls, r.Method+" "+r.URL.RequestURI())
 	f.Bodies[key] = body
 	if f.Fail[key] {
 		http.Error(w, "fake failure", http.StatusInternalServerError)
