@@ -1,6 +1,6 @@
 # pixie implementation plan
 
-Status: revision 3 (after review round 2). Implements `_AGENTS/SPEC.md`.
+Status: revision 4 (after review round 3). Implements `_AGENTS/SPEC.md`.
 Section references (§) are to the spec.
 
 ## 0. Ground rules
@@ -119,14 +119,18 @@ Section references (§) are to the spec.
    `sprite`, figure art as `assets/scenes/*.pix` (embedded by the root
    package, parsed and passed in by `cli` and `cmd/gengifs`), snow from `core/prng`,
    colours from `core/colorx` (scene is not lockstep-safe).
-3. `assets/icons/heart.pix`; a test proves its GIF equals today's
-   `HeartIcon()` output frame for frame before `heart.go` is deleted.
+3. `assets/icons/heart.pix`. A temporary test in `internal/scene`
+   (`heart_equiv_test.go`) proves the GIF from `heart.pix` via `gifcodec`
+   equals `HeartIcon()` frame for frame; it is committed, run green, and
+   deleted with `internal/scene` in 4.5. The lasting test in `gifcodec`
+   keeps `TestHeartIcon`'s assertions (4 frames, each 8×8).
 4. Snow uses a different RNG, so snow pixels change: `gifs/*.gif` are
    regenerated with `cmd/gengifs` (spec §10 amended: changed RNG output
    is an allowed re-record); the snow tests keep their properties
    (loops seamlessly, stays on screen, falls down, behind text) but any
    exact-pixel expectations are re-recorded (Appendix A).
-5. Switch `cli` and `cmd/gengifs` to `core/scene`/`gifcodec`; `cli`'s
+5. Switch `cli`, `cmd/gengifs` and `cmd/pixie/main_test.go` (which keeps
+   `devicetest` until step 8) to `core/scene`/`gifcodec`; `cli`'s
    `--icon heart` reads the embedded `heart.pix` and encodes it with
    `gifcodec` until the registry (step 9.1) replaces that; delete
    `internal/scene`; drop it from the legacy list.
@@ -135,7 +139,7 @@ Section references (§) are to the spec.
 
 ## 5. Typed AWTRIX protocol (§5.1)
 
-1. `core/awtrix`:
+1. `core/awtrix` (pool caps provisional until H5, step 7.9):
    - `Settings` and `DevConfig`, each with `Extra map[string]json.RawMessage`
      (round-trip tests: unknown keys survive);
    - `Stats` (temp float or absent, hum absent; real capture in
@@ -167,7 +171,9 @@ Section references (§) are to the spec.
 1. `internal/port` (§4, §5.4): `Clock` (Info, Status, SetZone,
    SetFormat), `AppHost` (ShowApp, StopApp, ListApps, Notify),
    `ClockOpener`, `ClockInfo` (with `Zone`), `ClockStatus`, `AppSpec`,
-   `AppInfo`, `NoteSpec`, `Style`, `DisplayFormat`, `Target`; `Display`
+   `AppInfo`, `NoteSpec`, `Style`, `DisplayFormat`, `Target`; `Part` (firmware part, used by `Flasher`
+   and built by `assets.go`), `ZoneSource` (host zone: `Local`,
+   `Lookup(name)`), `UserFiles` (user icon dir and icon paths); `Display`
    (Frame, Status, Stop), `Input`, `Sound`, `Sensors`, `Time`, `Log`,
    `Rand`, `RunHost`, `Discoverer`, `ConfigStore`, `Flasher`, `SysProbe`
    (doctor), `TimeAPI` (health's time-service check), `Hub`/`Session`.
@@ -192,13 +198,17 @@ Built beside `internal/device`; nothing switches yet.
    other errors.
 3. `adapter/stockhttp` + `stocktest`.
 4. `adapter/discovery`: FIND_AWTRIX broadcast on every non-virtual IPv4
-   interface (bind 4211, 1 s), and the /24 scan → `Discoverer`. Tests
+   interface (bind 4211, 1 s), and the /24 scan → `Discoverer`. The scan
+   keeps today's behaviour: candidates probed in parallel (up to 64 at
+   once) with today's per-host timeout, so the use case receives only
+   addresses that answered HTTP. Tests
    with a loopback responder.
 5. `adapter/config`: JSON config, `flock`, atomic write; temp-dir tests
    incl. concurrent writers.
-6. `adapter/esptool` (from `internal/flash`) and `adapter/sys` (doctor's
-   exec/group/USB/network probes from `internal/doctor`), `adapter/timeapi`
-   (health's HTTP time check).
+6. `adapter/esptool` (from `internal/flash`), `adapter/sys` (doctor's
+   exec/group/USB/network probes from `internal/doctor`, and
+   `ZoneSource` from `internal/tz`'s file reading), `adapter/timeapi`
+   (health's HTTP time check), and `UserFiles` in `adapter/config`.
 7. Adapter tests: ports of the device/flash/doctor tests per Appendix A.
 8. **H3** (icons): raw requests: create `pixiehwicon` with `save:false`,
    icon file A under a hash name, `/api/switch` to it, look; upload icon
@@ -229,8 +239,10 @@ One commit per area; each deletes the old code and its legacy entry.
    (gathers `ClockStatus` + `Env` through ports, then `core/health`),
    `usecase/doctor`, `usecase/flash`.
 3. `internal/cli` reduced to flags, prompts, output and wiring.
-4. Repoint `assets.go` (`flash.Part`, `flash.Blank`) to
-   `adapter/esptool`. `cli` tests get injected fakes for `ConfigStore`
+4. Repoint `assets.go` to build `port.Part` values (`Blank` becomes a
+   `port` helper). Deletion order is forced by imports: `health` →
+   `doctor` → `device`/`flash`, so all six packages go in one commit after
+   every caller has switched. `cli` tests get injected fakes for `ConfigStore`
    and `Discoverer` (no real config writes, no UDP broadcasts). Delete
    `internal/device`, `device/devicetest`, `internal/health`,
    `internal/tz`, `internal/doctor`, `internal/flash`.
@@ -266,7 +278,8 @@ One commit per area; each deletes the old code and its legacy entry.
    `ClockInfo.Zone` (apps cannot import `core/tz`).
 5. `usecase/run` loop core (no IO): app stack (Desktop → app → back),
    the "hold OK = back" hint, tick numbering from 0 per launch/resume,
-   long-press back, `Exit`, `Store` → `ConfigStore`, WallTime and
+   long-press back, `Exit`, `Store` → `ConfigStore`, `TickEvery`
+   clamped to ≥ 125 ms, WallTime and
    Sensors only to non-deterministic apps. Tests with fake time.
 6. Done when: green; apps under archtest's lockstep rules.
 
@@ -284,7 +297,7 @@ One commit per area; each deletes the old code and its legacy entry.
    wording is updated to name both parts.
 3. `adapter/awtrixhttp` sender (§6.3) implementing `Display`, `Sound`,
    `Sensors`: priorities, mailbox, keepalive (no status, ≤ 1/s), sound
-   serialisation using `core/rtttl`, forced sensor reads, timeouts,
+   serialisation using `core/rtttl`, an 8 fps frame cap, forced sensor reads, timeouts,
    `FrameWaiting`/`FrameDone`, `Stop` cancelling in-flight, and
    re-resolving the clock's address after 2 s of failed pushes (via a
    `Resolve` callback the use case supplies; success resets the 5 s exit
@@ -301,8 +314,9 @@ One commit per area; each deletes the old code and its legacy entry.
 
 1. `usecase/run` start, restore, `--reset`, `--uninstall`, input check
    (prints the firewall hint on timeout), liveness, "If pixie crashes…"
-   line, loop wiring. Install policy is a parameter, default **B** until
-   H4 says otherwise.
+   line, loop wiring. Install policy (spec §6.4: A = keep the callback installed between
+   sessions, B = install at start and remove at exit) is a parameter,
+   default **B** until H4 says otherwise.
 2. Tests with port fakes and fake time: happy path; each start step
    failing (restore undoes exactly what was done); start race read-back
    (both read-backs); leftover in phase `running` needs confirmation and
@@ -312,7 +326,8 @@ One commit per area; each deletes the old code and its legacy entry.
    and a pixie callback, and with neither (changes nothing); `--uninstall`
    refusing a live run.
 3. CLI: `pixie run [app] --ip --clock --listen --yes` (`--emulator` is
-   added in step 14),
+   added in step 14); help text states that other notifications are
+   replaced while running (§6.2),
    `--reset`, `--uninstall`.
 4. Done when: green.
 
@@ -333,9 +348,10 @@ summary; policy B stays.
       firewalld blocking the port.
    4. Set BLOCKN; user tries long Select, double Select, a 600–1000 ms
       hold; reboot; confirm BLOCKN persisted.
-   5. Restore in this order: `/dev.json` from backup (or delete it if it
-      was 404); reboot; verify `button_callback` matches the snapshot;
-      set BLOCKN to its snapshot value; verify `app == message`; diff.
+   5. Restore in this order: `/dev.json` from backup (or, if it was 404,
+      delete it with `DELETE /edit?path=/dev.json`); reboot; verify `button_callback` matches the snapshot;
+      set BLOCKN to its snapshot value; verify `app == message`; diff
+      (including that `/dev.json.pixie-bak` is absent if it was before).
    6. Record F5, F6, F7; choose policy A or B; update the default.
 3. **Live session**: `pixie run`; Desktop, Snake to a death, Clock face,
    Quit. Then start again and `kill -9` it: display recovers ≤ 3 s;
@@ -382,16 +398,21 @@ stream through a fake `Hub`, identical frames for 500 ticks.
 | `TestStopKeepsOtherOnlyAppAlone`, `TestStopOfSharedAppLeavesSettingsAlone`, `TestStopOnClockWithoutManifestTurnsAppsOn` | `adapter/awtrixhttp` (end to end) + pure twins in `core/awtrix` | moved |
 | health tests (`TestAwtrixHealthy`, `TestAwtrixWrongZoneAndNoServerFail`, `TestStockHealthyAndTimeServiceDown`, `TestStockWrongOffsetFails`) | `usecase/health` with fakes | rewritten: IO behind ports, same expectations |
 | `TestRatings` | `core/health` | moved |
-| tz tests | `adapter/sys` (reading zone files) + `core/tz` (footer extraction) | split |
+| `TestFooter` | `core/tz` | moved |
+| `TestLookupByNameFromSystemDatabase`, `TestLookupLocalUsesSymlinkName`, `TestLookupRejectsPathTraversalAndUnknownZones` | `adapter/sys` | moved |
 | `TestGlyphsHaveTheirFontHeightAndEqualWidths`, `TestGlyphRowsUpperCasesLetters` | `core/font` | moved |
 | `TestTextReplacesName`, `TestLayoutWidthsAndFigureOrder`, `TestLayoutRejectsUnknownCharactersAndFigures`, `TestTextWithAndWithoutName`, `TestBannerLayoutPutsLeadRopeAndBannerBeforeText`, `TestBuiltinScenesRenderAndKeepTheirScene`, `TestHotCocoaSceneShowsCocoa` | `core/scene` | moved |
 | `TestEncodeSavesSceneAndDecodes`, `TestSavedReportsMissingScene`, `TestCommentsSplitsLongCommentIntoSubBlocks`, `TestWithIntroPrependsTextToForeignGIF`, `TestWithIntroRejectsWrongSize` | `core/gifcodec` | moved |
 | `TestFiguresAreEightRowsOfEqualWidthWithKnownColors`, `TestEveryArtKeyHasAColor` | `core/scene` | rewritten: figures are `.pix` files; checks become "every figure parses, is 8 rows high, uses only palette keys" |
 | `TestSnowLoopsSeamlesslyAndStaysOnScreen`, `TestSnowFallsDown`, `TestSnowIsBehindText`, `TestFramesScrollInFromRightAndLeaveBlank` | `core/scene` | properties kept; any exact pixels re-recorded (new RNG) |
 | `TestHeartIcon` | `core/gifcodec` (heart.pix equals old output) | rewritten |
-| flash tests (`internal/flash`) | `adapter/esptool` | moved |
-| doctor tests (`internal/doctor`) | `usecase/doctor` + `adapter/sys` | split along the port |
-| preview tests | `adapter/emulator` | moved |
+| `TestWriteWritesPartsInOrderWithoutStub`, `TestWriteRetriesWhenFlashChipDoesNotAnswer`, `TestWriteGivesUpAfterTries`, `TestStopWriterStopsOnceAcrossChunks`, `TestExecRunnerWatchStopsCommand`, `TestStubOptionDropsNoStub`, `TestCommandWrapsInSGWithQuoting`, `TestFindPortsMatchesCH340Only` | `adapter/esptool` | moved |
+| `TestBlankIsErasedFlash` | `port` | moved |
+| `TestAllChecksPass`, `TestMissingEsptoolFailsWithoutFix`, `TestFixInstallsEsptoolWithUVThenPipx`, `TestFixWithoutInstallerFails`, `TestDialoutMissingAndFix`, `TestDialoutWarnsWhenSessionLacksGroup`, `TestUSBAndNetworkWarnings`, `TestNetworkListsEveryClock`, `TestPrintReturnsErrorOnFailure` | `usecase/doctor` (fake `SysProbe`) | moved; `Print` writes to an `io.Writer` |
+| `TestInGroupIgnoresOtherGroups` | `adapter/sys` | moved |
+| `TestDecodeCompositesPartialFrames`, `TestDecodeHonorsBackgroundDisposal`, `TestDecodeRejectsNonGIF` | `core/gifcodec` | moved |
+| `TestRenderEmbedsFramesAndEscapesTitle`, `TestServeAnswersInsideReadyCallback`, `TestServeServesPageUntilCanceled` | `adapter/emulator` | moved |
 | `cli_test.go` (all) | stay in `internal/cli` | `testApp` rewired to the new ports (fake opener, discoverer, config store; `tz`/`flash`/`device` fields replaced); expectations unchanged except below |
 | `TestDemoWithNameRendersSavedSceneAndShowsIt`, `TestDemoWithoutNameUploadsGIFUnchanged`, `TestDemoAsksWhichClockWhenSeveralAnswer`, `TestDemoStopRemovesAppAndGIFAndRestoresRotation` | `internal/cli` | rewritten: icon path `/ICONS/pixie-<hash8>.gif` (§5.3); reboot counts follow `DecideShow`/`DecideStop` |
-| `TestBinaryDemoShowsNamedSceneOnClock` (`cmd/pixie/main_test.go`) | `cmd/pixie` | rewritten: uses `awtrixtest` and `core/scene`; hash icon path |
+| `TestBinaryListsCommands` | `cmd/pixie` | unchanged (new commands appear as they land) |
+| `TestBinaryDemoShowsNamedSceneOnClock` (`cmd/pixie/main_test.go`) | `cmd/pixie` | step 4: import `core/scene`; step 8.4: rewritten for `awtrixtest` and the hash icon path |
