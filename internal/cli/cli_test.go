@@ -62,7 +62,20 @@ type fixture struct {
 	sys    *porttest.Sys
 	disc   *porttest.Discoverer
 	config *porttest.Config
+	live   *liveRuns
 }
+
+// liveRuns is a fake port.LiveCheck: the URLs in it are live.
+type liveRuns struct{ urls map[string]bool }
+
+func (l *liveRuns) Alive(_ context.Context, url string) bool { return l.urls[url] }
+
+// userFiles is a fake port.UserFiles.
+type userFiles struct{ icons map[string][]byte }
+
+func (u userFiles) Icons() (map[string][]byte, error) { return u.icons, nil }
+func (userFiles) IconDir() string                      { return "/home/ben/.config/pixie/icons" }
+func (userFiles) ReadFile(p string) ([]byte, error)    { return os.ReadFile(p) }
 
 func denver(t *testing.T) tz.Zone {
 	t.Helper()
@@ -83,6 +96,7 @@ func testApp(t *testing.T, input string) *fixture {
 		sys:    &porttest.Sys{Tools: map[string]bool{"esptool": true}, Name: "ben", Groups: map[string]bool{"dialout": true}},
 		disc:   &porttest.Discoverer{},
 		config: &porttest.Config{},
+		live:   &liveRuns{urls: map[string]bool{}},
 	}
 	flasher := esptool.Flasher{
 		Runner:    f.runner,
@@ -105,6 +119,9 @@ func testApp(t *testing.T, input string) *fixture {
 		Zones:       porttest.Zones{Here: denver(t)},
 		Time:        tm,
 		TimeAPI:     &porttest.TimeAPI{},
+		Live:        f.live,
+		Files:       userFiles{},
+		Icons:       builtinIcons(t),
 		OpenBrowser: func(string) error { return nil },
 		FindTimeout: 2 * time.Second,
 		StockParts:  func() []port.Part { return []port.Part{{Offset: 0, Name: "stock.bin", Data: []byte("s")}} },
@@ -113,6 +130,15 @@ func testApp(t *testing.T, input string) *fixture {
 		},
 	}
 	return f
+}
+
+func builtinIcons(t *testing.T) map[string][]byte {
+	t.Helper()
+	icons, err := pixie.IconFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return icons
 }
 
 func run(app *App, args ...string) error {
@@ -529,4 +555,142 @@ func mustArt(t *testing.T) scene.Art {
 		t.Fatal(err)
 	}
 	return art
+}
+
+func TestNotifySendsNotification(t *testing.T) {
+	c := awtrixtest.NewAwtrix()
+	defer c.Close()
+	f := testApp(t, "")
+	if err := run(f.App, "notify", "Dinner", "--icon", "heart", "--rtttl", "d:d=8,o=5,b=180:c,e,g", "--hold", "--ip", c.Host()); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	c.Lock()
+	defer c.Unlock()
+	if len(c.Notes) != 1 || c.Notes[0]["text"] != "Dinner" || c.Notes[0]["hold"] != true || c.Notes[0]["rtttl"] == nil {
+		t.Errorf("notes = %v", c.Notes)
+	}
+	if !strings.HasPrefix(c.Notes[0]["icon"].(string), "pixienote-") {
+		t.Errorf("icon = %v", c.Notes[0]["icon"])
+	}
+}
+
+func TestNotifyRefusesStockClock(t *testing.T) {
+	c := stocktest.NewStock()
+	defer c.Close()
+	f := testApp(t, "")
+	if err := run(f.App, "notify", "x", "--ip", c.Host()); err == nil || !strings.Contains(err.Error(), "flash --awtrix3") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAppsListAndStop(t *testing.T) {
+	c := awtrixtest.NewAwtrix()
+	defer c.Close()
+	f := testApp(t, "")
+	if err := run(f.App, "message", "hi", "--icon", "heart", "--ip", c.Host()); err != nil {
+		t.Fatal(err)
+	}
+	c.Lock()
+	c.Apps["weather"] = map[string]any{"text": "sun"}
+	c.Loop = append(c.Loop, "weather")
+	c.Unlock()
+	if err := run(f.App, "apps", "list", "--ip", c.Host()); err != nil {
+		t.Fatal(err)
+	}
+	if o := f.out.String(); !strings.Contains(o, "message          (pixie)") || !strings.Contains(o, "weather") {
+		t.Errorf("output:\n%s", o)
+	}
+	if err := run(f.App, "apps", "stop", "weather", "--ip", c.Host()); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("err = %v", err)
+	}
+	if err := run(f.App, "apps", "stop", "message", "--ip", c.Host()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Apps["message"]; ok {
+		t.Error("message still on the clock")
+	}
+}
+
+func TestClocksListForgetRename(t *testing.T) {
+	f := testApp(t, "")
+	f.config.C = port.Config{Default: "a", Clocks: []port.RememberedClock{
+		{Name: "a", Host: "10.0.0.2", Kind: port.KindAwtrix}, {Name: "b", Host: "10.0.0.3", Kind: port.KindStock}}}
+	if err := run(f.App, "clocks"); err != nil {
+		t.Fatal(err)
+	}
+	if o := f.out.String(); !strings.Contains(o, "* a ") || !strings.Contains(o, "  b ") || !strings.Contains(o, "10.0.0.3") {
+		t.Errorf("output:\n%s", o)
+	}
+	if err := run(f.App, "clocks", "rename", "a", "kitchen"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(f.App, "clocks", "forget", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.config.C; len(c.Clocks) != 1 || c.Clocks[0].Name != "kitchen" || c.Default != "kitchen" {
+		t.Errorf("config = %+v", c)
+	}
+	if err := run(f.App, "clocks", "forget", "nope"); err == nil {
+		t.Error("forgot an unknown clock")
+	}
+}
+
+func TestIconsListAndShow(t *testing.T) {
+	f := testApp(t, "")
+	if err := run(f.App, "icons", "list"); err != nil {
+		t.Fatal(err)
+	}
+	if o := f.out.String(); !strings.Contains(o, "heart") || !strings.Contains(o, "built-in") {
+		t.Errorf("output:\n%s", o)
+	}
+	f.out.Reset()
+	if err := run(f.App, "icons", "show", "heart"); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(f.out.String(), "\n"); len(lines) < 8 || len(lines[0]) != 8 {
+		t.Errorf("art:\n%s", f.out)
+	}
+	if err := run(f.App, "icons", "show", "nope"); err == nil {
+		t.Error("unknown icon shown")
+	}
+}
+
+func writeRunFile(c *awtrixtest.Awtrix, alive string) {
+	c.Lock()
+	defer c.Unlock()
+	c.Files["/pixie-run.json"] = []byte(`{"run_id":"r","owner":"pi:4242","alive":"` + alive + `","phase":"running"}`)
+}
+
+func TestLiveRunBlocksChangesButNotReads(t *testing.T) {
+	c := awtrixtest.NewAwtrix()
+	defer c.Close()
+	f := testApp(t, "")
+	writeRunFile(c, "http://pi:7311/b/t/alive")
+	f.live.urls["http://pi:7311/b/t/alive"] = true
+	err := run(f.App, "message", "hi", "--ip", c.Host())
+	if err == nil || !strings.Contains(err.Error(), "pi:4242") {
+		t.Errorf("err = %v", err)
+	}
+	if _, ok := c.Apps["message"]; ok {
+		t.Error("message reached the clock")
+	}
+	if err := run(f.App, "apps", "list", "--ip", c.Host()); err != nil {
+		t.Errorf("read-only command refused: %v", err)
+	}
+}
+
+func TestLeftoverRunPrintsResetHint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the liveness retry")
+	}
+	c := awtrixtest.NewAwtrix()
+	defer c.Close()
+	f := testApp(t, "")
+	writeRunFile(c, "http://pi:7311/b/t/alive")
+	if err := run(f.App, "message", "hi", "--ip", c.Host()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "pixie run --reset") {
+		t.Errorf("output:\n%s", f.out)
+	}
 }

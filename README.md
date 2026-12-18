@@ -31,21 +31,32 @@ Until then, `pixie` runs `esptool` through `sg dialout`.
 
 ## Commands
 
-| Command                      | What it does                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------ |
-| `pixie flash [--awtrix3]`    | Writes the stock firmware 1.7.6 (or AWTRIX 3 0.98) over USB and clears the Wi-Fi settings.       |
-| `pixie setup [--awtrix3]`    | Walks you through Wi-Fi setup, then sets the time zone and the display format.                   |
-| `pixie demo <gif>`           | AWTRIX 3 only. Makes the GIF the only app on the clock. It stays after a power cycle.            |
-| `pixie demo <gif> --preview` | Shows the GIF in a browser emulator. It does not change the clock.                               |
-| `pixie demo stop`            | Removes the demo and turns the built-in apps on again.                                           |
-| `pixie message <text>`       | AWTRIX 3 only. Scrolls the text. Add `--icon heart`, `--rainbow`, `--effect`, or `--only`.         |
-| `pixie message stop`         | Removes the message and turns the built-in apps on again.                                        |
-| `pixie device health`        | Reads the clock (firmware, Wi-Fi, battery, memory, time) and fails if its time can be wrong.     |
-| `pixie doctor [--fix]`       | Checks esptool, the `dialout` group, the USB connection, and the clocks on the network.          |
+| Command                          | What it does                                                                                 |
+| -------------------------------- | -------------------------------------------------------------------------------------------- |
+| `pixie flash [--awtrix3]`        | Writes the stock firmware 1.7.6 (or AWTRIX 3 0.98) over USB and clears the Wi-Fi settings.   |
+| `pixie setup [--awtrix3]`        | Walks you through Wi-Fi setup, then sets the time zone and the display format.               |
+| `pixie demo <gif>`               | AWTRIX 3 only. Makes the GIF the only app on the clock. It stays after a power cycle.        |
+| `pixie demo <gif> --preview`     | Shows the GIF in a browser emulator. It does not change the clock.                           |
+| `pixie demo stop`                | Removes the demo and turns the built-in apps on again.                                       |
+| `pixie message <text>`           | AWTRIX 3 only. Scrolls the text. Add `--icon heart`, `--rainbow`, `--effect`, or `--only`.   |
+| `pixie message stop`             | Removes the message and turns the built-in apps on again.                                    |
+| `pixie notify <text>`            | AWTRIX 3 only. Shows the text once. Add `--icon`, `--rtttl` (a melody), `--hold`.            |
+| `pixie apps list`                | AWTRIX 3 only. Lists the custom apps in rotation, and which ones pixie made.                 |
+| `pixie apps stop <name>`         | Removes a custom app. Apps that pixie did not make need `--force`.                           |
+| `pixie clocks`                   | Lists the clocks pixie remembers; `*` marks the default.                                     |
+| `pixie clocks forget\|rename`    | Forgets or renames a remembered clock.                                                       |
+| `pixie icons list`               | Lists the icons for `--icon`: built-in ones and yours.                                       |
+| `pixie icons show <name>`        | Prints an icon as text.                                                                      |
+| `pixie device health`            | Reads the clock (firmware, Wi-Fi, battery, memory, time) and fails if its time can be wrong. |
+| `pixie doctor [--fix]`           | Checks esptool, the `dialout` group, the USB connection, and the clocks on the network.      |
 
 - `flash` finds the USB port. Use `--port` to choose one.
-- The commands that talk to the clock search the local network. Use `--ip` to skip the search.
-- If more than one clock answers, `pixie` asks which one to use.
+- The commands that talk to the clock use the clock you used last. If it is not
+  there, they search the local network. Use `--ip` to skip the search, or
+  `--clock <name>` to pick a remembered clock.
+- If more than one clock answers, `pixie` asks which one to use, and remembers it.
+- Your own icons go in `~/.config/pixie/icons/` as 8×8 `.pix` or `.gif` files;
+  they replace built-in icons of the same name. `--icon` also takes a file path.
 - `setup` and `device health` use the time zone of this computer. Use `--tz America/Denver` to change it.
 - `setup --awtrix3` also sets 12-hour time, MM/DD/YY dates, Fahrenheit, and Sunday as the first day.
 

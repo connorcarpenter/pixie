@@ -17,6 +17,7 @@ import (
 
 	"github.com/connorcarpenter/pixie"
 	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp"
+	"github.com/connorcarpenter/pixie/internal/adapter/buttons"
 	"github.com/connorcarpenter/pixie/internal/adapter/config"
 	"github.com/connorcarpenter/pixie/internal/adapter/discovery"
 	"github.com/connorcarpenter/pixie/internal/adapter/esptool"
@@ -26,6 +27,8 @@ import (
 	"github.com/connorcarpenter/pixie/internal/adapter/timeapi"
 	"github.com/connorcarpenter/pixie/internal/port"
 	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
+	"github.com/connorcarpenter/pixie/internal/usecase/icons"
+	"github.com/connorcarpenter/pixie/internal/usecase/runguard"
 )
 
 // App holds the adapters the commands use, so tests can replace them.
@@ -43,6 +46,9 @@ type App struct {
 	Zones   port.ZoneSource
 	Time    port.Time
 	TimeAPI port.TimeAPI
+	Files   port.UserFiles
+	Live    port.LiveCheck
+	Icons   map[string][]byte // built-in .pix icons by file name
 
 	OpenBrowser func(url string) error
 	FindTimeout time.Duration
@@ -62,6 +68,7 @@ func SystemApp() *App {
 		Zones:       sys.SystemZones(),
 		Time:        systime.Time{},
 		TimeAPI:     timeapi.New(),
+		Live:        buttons.NewLiveCheck(),
 		OpenBrowser: func(url string) error { return exec.Command("xdg-open", url).Start() },
 		FindTimeout: 5 * time.Minute,
 		StockParts:  pixie.StockParts,
@@ -70,8 +77,12 @@ func SystemApp() *App {
 	app.Disc = discovery.New(app.log())
 	if dir, err := config.DefaultDir(); err == nil {
 		app.Config = config.Store{Dir: dir}
+		app.Files = config.Files{Dir: dir}
 	} else {
 		app.Config = memConfig{}
+	}
+	if icons, err := pixie.IconFiles(); err == nil {
+		app.Icons = icons
 	}
 	return app
 }
@@ -120,7 +131,8 @@ func NewRoot(app *App) *cobra.Command {
 		SilenceUsage: true,
 	}
 	root.PersistentFlags().BoolVarP(&app.Verbose, "verbose", "v", false, "print what pixie does on the network")
-	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), messageCmd(app), doctorCmd(app), deviceCmd(app))
+	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), messageCmd(app), notifyCmd(app),
+		appsCmd(app), clocksCmd(app), iconsCmd(app), doctorCmd(app), deviceCmd(app))
 	return root
 }
 
@@ -197,13 +209,27 @@ func (t target) request(want port.Kind) clocks.Request {
 	return clocks.Request{Host: t.host, Clock: t.clock, Want: want}
 }
 
-// withClock finds the clock, runs fn, and after fn succeeds remembers
-// the clock as the default.
-func (a *App) withClock(ctx context.Context, t target, want port.Kind, fn func(clocks.Found) error) error {
+// Access says whether a command changes the clock.
+type access bool
+
+const (
+	readOnly access = false
+	changes  access = true
+)
+
+// withClock finds the clock, checks that no pixie run owns it if the
+// command changes it, runs fn, and after fn succeeds remembers the clock
+// as the default.
+func (a *App) withClock(ctx context.Context, t target, want port.Kind, acc access, fn func(clocks.Found) error) error {
 	r := a.resolver()
 	f, err := r.Resolve(ctx, t.request(want))
 	if err != nil {
 		return err
+	}
+	if acc == changes {
+		if err := a.guard().Check(ctx, f.Clock); err != nil {
+			return err
+		}
 	}
 	if err := fn(f); err != nil {
 		return err
@@ -220,4 +246,14 @@ func needs(cmd string, info port.ClockInfo, err error) error {
 		return err
 	}
 	return fmt.Errorf("%s needs AWTRIX 3, but the clock at %s runs %s firmware; run: pixie flash --awtrix3", cmd, info.Host, info.Kind)
+}
+
+// guard returns the run-file guard of the app.
+func (a *App) guard() runguard.Guard {
+	return runguard.Guard{Live: a.Live, Time: a.Time, Log: a.log()}
+}
+
+// registry returns the icon registry of the app.
+func (a *App) registry() icons.Registry {
+	return icons.Registry{Builtin: a.Icons, User: a.Files}
 }

@@ -49,6 +49,9 @@ func setupCmd(app *App) *cobra.Command {
 				return err
 			}
 			info := f.Info
+			if err := app.guard().Check(ctx, f.Clock); err != nil {
+				return err
+			}
 			app.printf("Using %s firmware %s at %s.\n", info.Kind, info.Version, info.Host)
 			if !awtrix {
 				if err := setup.Configure(ctx, f.Clock, z); err != nil {

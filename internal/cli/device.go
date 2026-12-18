@@ -33,7 +33,7 @@ func deviceCmd(app *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.withClock(ctx, t, "", func(f clocks.Found) error {
+			return app.withClock(ctx, t, "", readOnly, func(f clocks.Found) error {
 				results, err := health.Check(ctx, f.Clock, z, app.Time.Now(), app.TimeAPI)
 				if err != nil {
 					return err

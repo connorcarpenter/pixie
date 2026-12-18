@@ -71,7 +71,7 @@ func demoCmd(app *App) *cobra.Command {
 					}
 				})
 			}
-			return app.withClock(ctx, t, "", func(f clocks.Found) error {
+			return app.withClock(ctx, t, "", changes, func(f clocks.Found) error {
 				app.printf("Uploading %d bytes to %s...\n", len(data), f.Info.Host)
 				if err := needs("demo", f.Info, show.Demo(ctx, f.Clock, data)); err != nil {
 					return err
@@ -99,7 +99,7 @@ func demoStopCmd(app *App) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			return app.withClock(ctx, t, port.KindAwtrix, func(f clocks.Found) error {
+			return app.withClock(ctx, t, port.KindAwtrix, changes, func(f clocks.Found) error {
 				if err := show.Stop(ctx, f.Clock, AppName); err != nil {
 					return err
 				}
