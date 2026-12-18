@@ -1,6 +1,6 @@
 # pixie: architecture spec
 
-Status: draft, revision 5 (after review round 4). Owner: Connor.
+Status: draft, revision 6 (after review round 5, the last). Owner: Connor.
 Date: 2026-12-17.
 
 This spec describes how `pixie` is restructured into hexagonal (ports and
@@ -38,10 +38,10 @@ code that depends on them is merged.
 
 | # | Fact | Source |
 |---|---|---|
-| F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:152–210, 320–322 |
+| F1 | `POST /api/custom?name=N` with JSON creates or updates app N; an empty body deletes it. `save: true` writes it to flash; docs warn against saving frequently updated apps. | docs/api.md:150–160, 210, 320–322 |
 | F2 | `draw` supports `dp`, `dl`, `dr`, `df`, `dc`, `dfc`, `dt`, `db` (bitmap: x, y, w, h, 24-bit color ints). Limits are ArduinoJson memory pools, not text sizes: `/api/notify` parses into a 6144-byte pool (too large → HTTP 500 `ErrorParsingJson`), and the draw string is re-parsed into an 8192-byte pool on every rendered frame. Each array element costs about 16 bytes of pool (estimate for 32-bit ArduinoJson 6, pinned by H5), so one full-frame `db` (256 colors) needs ~4.2 KB. | src/DisplayManager.cpp:756–762, 2342; src/Overlays.cpp:172–175; src/ServerManager.cpp:109–116 |
 | F3 | `POST /api/notify` accepts `draw`, `duration` (s), `hold`, `rtttl`, `sound`, `stack`. With `stack: false` the new notification replaces `notifications[0]` and its start time is reset to now. Without `hold`, a notification expires `duration` seconds after its start time and the clock returns to its apps. | src/DisplayManager.cpp:765–1025 |
-| F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`. | live clock, src/DisplayManager.cpp:1636–1670 (`getStats`) |
+| F4 | `GET /api/stats` returns `lux`, `temp`, `hum`, `bat`, `bri`, `app` (`"Notification"` while one shows), `uid`, `version`, `ip_address`; `temp` (a float) and `hum` only when sensor reading is on. | live clock, src/DisplayManager.cpp:1636–1670 (`getStats`) |
 | F5 | Buttons: when `BUTTON_CALLBACK` is non-empty and the settings menu is closed, every press **and** release is sent as a synchronous `HTTPClient.POST` (`button=left|middle|right&state=0|1`) from the main loop; the clock does nothing else meanwhile. How long it blocks when the host is unreachable is not in the vendored source. **(hw, H4)** | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:455–470 |
 | F6 | `/dev.json` holds boot-time options, including `button_callback`; it does not exist by default and is read at boot only. The code that loads it (`Globals.cpp`) is not vendored, so this rests on the docs. **(hw, H4)** | docs/dev.md:3–41 |
 | F7 | `BLOCKN` (in `/api/settings`, persisted to flash) stops the buttons from acting on the clock: no app navigation, no notification dismiss, no menu (long Select), no display off (double Select). Callbacks are still sent. | src/PeripheryManager.cpp:132–230, src/DisplayManager.cpp:2038,2128 |
@@ -55,7 +55,7 @@ code that depends on them is merged.
 | F15 | The ESP32 web server (Arduino `WebServer`, served from the main loop via `mws.run()`) handles one request at a time. Whether it keeps connections alive is not in the vendored source; pixie assumes it does not. | lib/webserver/esp-fs-webserver.h:32, src/ServerManager.cpp:282 |
 | F16 | A notification's `rtttl`/`sound` plays at its first render only if nothing is playing; it is marked played either way. A `stack:false` replacement does not stop a playing sound. So a sound attached to a frame can be lost. | src/Overlays.cpp:346–361, src/DisplayManager.cpp:1015–1022 |
 | F17 | `stack:false` replaces only the notification showing (`notifications[0]`), including one from another source (e.g. Home Assistant, possibly held); notifications sent with `stack:true` queue behind it and show later. | src/DisplayManager.cpp:1007–1025 |
-| F18 | When a notification expires, the firmware stops any playing sound, and moves to the next app only if `ATRANS` is on (otherwise it stays on the app it was showing). `POST /api/notify/dismiss` removes the current one. | src/Overlays.cpp:57–70, src/ServerManager.cpp:136 |
+| F18 | When a notification expires, the firmware stops any playing sound, and moves to the next app only if `ATRANS` is on (otherwise it stays on the app it was showing). `POST /api/notify/dismiss` removes the current one and stops any playing sound. Each render clears the matrix and draws only the current notification's commands, so a partial `draw` shows on black. | src/Overlays.cpp:57–64, 76–77, 90, 172; src/DisplayManager.cpp:1400–1412; src/ServerManager.cpp:136 |
 | F19 | With the matrix off (`MATRIX_OFF`), a notification is drawn only if it has `wakeup: true`; that raises brightness for it but leaves `MATRIX_OFF` set. Each such notification's first render calls `playFromFile("")`, harmless when the file is missing (PeripheryManager.cpp:347). | src/DisplayManager.cpp:69–75, 826; src/Overlays.cpp:50 |
 | F20 | Button callbacks are form-encoded; with `ROTATE_SCREEN` on, the firmware swaps the `left`/`right` names. | src/ServerManager.cpp:393–433, src/PeripheryManager.cpp:457–462 |
 | F21 | Every `POST /api/settings` calls `saveSettings()` (flash write). | src/DisplayManager.cpp:2252 |
@@ -192,10 +192,11 @@ cmd/gengifs/                   regenerates gifs/ from scenes
 
 internal/core/
   frame/      Frame (32×8 RGB), Color, drawing (pixel, line, rect, blit,
-              text), Equal, Diff (bounding box), Bitmap() []uint32
+              text), Equal, Bitmap() []uint32
   font/       the two existing pixel fonts as data + glyph lookup
-  sprite/     Sprite (frames + delays); .pix parser (§5.6); GIF encode
-              and decode (image/gif is pure)
+  sprite/     Sprite (frames + integer delays); .pix parser (§5.6)
+              (lockstep-safe)
+  gifcodec/   Sprite ⇄ GIF encode/decode (image/gif); not lockstep-safe
   scene/      Christmas scenes, on frame/font/sprite
   input/      Button, Edge, Event types only (lockstep-safe)
   gesture/    the press/tap/long-press/repeat state machine (§6.5); pure,
@@ -222,7 +223,14 @@ internal/port/
   rand.go       Rand: Uint64(); adapter uses crypto/rand, tests a fake.
                 The run use case draws run_id, the callback token (first
                 use) and each app's seed from it.
-  discover.go   Discoverer
+  discover.go   Discoverer (finds candidate addresses only; the discover
+                use case probes them with ClockOpener)
+  runhost.go    RunHost, used only by start and restore (§6.6):
+                ReadRunFile, WriteRunFile, DeleteRunFile, ReadDevConfig,
+                WriteDevConfig, BackupDevConfig, DeleteDevBackup,
+                SetBlockNav, Reboot, WaitReady. A direct client, never
+                the sender; the loop uses only Display (Frame, Status,
+                Stop), Sound, Sensors, Input.
   config.go     ConfigStore
   flasher.go    Flasher
   hub.go        Hub, Session (§7.4; interface only)
@@ -315,7 +323,7 @@ Ports use pixie's own value types, not AWTRIX's; adapters map them.
 // port.Clock: what both firmwares do. Adapters hide the differences
 // (AWTRIX: POSIX TZ + NTP; stock: fixed offset table).
 type Clock interface {
-    Info(ctx) (ClockInfo, error)          // kind, version, host, id, name
+    Info(ctx) (ClockInfo, error)          // kind, version, host, id, name, Zone (POSIX TZ)
     Status(ctx) (ClockStatus, error)      // typed raw values for checks
     SetZone(ctx, tz.Zone) error
     SetFormat(ctx, DisplayFormat) error   // 12/24 h, date order, °F/°C, week start
@@ -447,10 +455,13 @@ Frames are pushed as notifications (F3), not as a custom app:
 - Each push replaces the previous notification and restarts its 3 s
   timer. The **sender** (§6.3) re-sends the last frame when 1 s has passed
   since its last successful frame push (keepalive); the loop is not
-  involved.
+  involved. Keepalives report no frame status (they never pause the
+  game) and are attempted at most once per second. While the loop runs,
+  no control requests are made (they happen only in start and restore).
 - `wakeup: true` shows frames even if the display was switched off (F19).
-- On exit the runtime dismisses its frame (`/api/notify/dismiss`, F18)
-  instead of waiting for expiry. The clock then returns to the app it was
+- On exit the runtime does not dismiss (that would cut a final sound or
+  remove a newer foreign notification, F18); the last frame expires
+  within 3 s. The clock then returns to the app it was
   showing (with rotation off it stays there, F18).
 - If pixie dies, the last frame expires within 3 s and the clock shows its
   normal apps again. This replaces `lifetime` (F11).
@@ -533,7 +544,9 @@ run as live.
 
 - If an unreachable callback stalls the clock < 300 ms per edge, the
   callback stays installed after `run` exits. Later runs from the same
-  host and network need no reboot. `pixie run --uninstall` removes it
+  host and network need no reboot. `pixie run --uninstall` (refuses if a
+  run is live; restores `button_callback` from `/dev.json.pixie-bak`, or
+  removes the key; reboots; then deletes the backup) removes it
   (one reboot).
 - Otherwise the callback is installed at start and removed at exit (two
   reboots per session), and the README recommends an always-on host (e.g.
@@ -610,10 +623,8 @@ of a live run).
    for confirmation even with `--yes`. Use its `*_before`
    values (do not re-read them from the clock, which still has the dead
    run's settings).
-2. Decide the before-values: from a leftover, inherit them; if there is no
-   run file but `BLOCKN` is on and a pixie callback is installed, the
-   previous run's file was lost: treat `blockn_before` as `false` and
-   say so; otherwise read them now. A `callback_before` that is pixie's
+2. Decide the before-values: from a leftover, inherit them; otherwise
+   read them now. A `callback_before` that is pixie's
    (path `/b/`) is treated as absent; if `/dev.json.pixie-bak` exists,
    its `button_callback` is used instead.
 3. Ask for confirmation if a reboot is needed (unless `--yes`).
@@ -626,7 +637,13 @@ of a live run).
    `/dev.json.pixie-bak` (first time only), write `/dev.json`, reboot,
    wait for the clock.
 8. Input check (§6.4).
-9. Rewrite the run file with `phase: running`. Start the loop.
+9. Re-read the run file (abort as in 5 if not ours), then rewrite it with
+   `phase: running`. Start the loop.
+
+All waits in start and restore (liveness 1 s and retry, 15 s input check,
+reboot polling, the 5 s failure exit) use `port.Time` deadlines, so they
+run under fake time in tests. Where a question must be asked but there
+is no terminal, `run` fails with the `--reset` hint instead.
 
 **Restore** (clean exit, failed start, `--reset`) runs under its own
 context, not the cancelled run context. Steps, in order:
@@ -635,7 +652,8 @@ context, not the cancelled run context. Steps, in order:
 2. Re-read the run file. If the read fails, stop here and print the
    `--reset` hint. If its `run_id` is not ours (own run), or it is live
    (`--reset`), stop here without changing anything.
-3. If this is our own run: dismiss the frame.
+3. (No dismiss: dismissing would cut a final sound and could remove a
+   newer foreign notification. The last frame expires within 3 s.)
 4. Set `phase: stopping`.
 5. Set `BLOCKN` to `blockn_before` (missing field: leave it).
 6. If the install policy removes the callback: restore `callback_before`
@@ -854,10 +872,8 @@ protocol (UDP frames and button events) to a fork and replace the
 
 - Push rate ~8 fps average, spikes to ~0.9 s (F14). Default frame cap:
   8 fps. Pushes are strictly sequential (F15).
-- Smaller payloads may be faster: the sender sends a `db` of the changed
-  bounding box when it is smaller than half the frame; hardware check H5
-  benchmarks this and the render cost of draw payloads. If diffs are not
-  faster, they are removed.
+- Every push is a full frame: a partial draw would show on black (F18),
+  so there are no diff pushes on the notification transport.
 - Notifications are capped by estimated JSON pool size (F2, §5.1).
 
 ## 10. Compatibility and migration
@@ -896,12 +912,12 @@ protocol (UDP frames and button events) to a fork and replace the
 
 | ID | Check | Decides |
 |---|---|---|
-| H1 | Notification frames at 8 fps with `stack:false`: no flicker, no transition, no re-sound; expiry returns to apps in ≈3 s; `wakeup` shows frames with the display off; dismiss clears at once; fps on `/api/notify` (F14). | §6.2 approach vs fallback |
+| H1 | Notification frames at 8 fps with `stack:false`: no flicker, no transition, no re-sound; expiry returns to apps in ≈3 s; `wakeup` shows frames with the display off; fps on `/api/notify` (F14). | §6.2 approach vs fallback |
 | H2 | `rtttl` on a replacing notification plays once and is not cut by the next frame. | §6.3 sound attach vs separate |
 | H3 | Hash-named icons show the new icon without reboot. | §5.3 |
 | H4 | `/dev.json` `button_callback` takes effect after reboot (F6) and posts as in F5 (confirm `state=1` is press); with the host unreachable (and with the port firewalled), the stall per press. | §6.4 install policy |
-| H5 | Diff (`db` bounding box) push rate vs full frame; the largest notification accepted vs `PoolCost` (F2). | §9 diffs |
-| H6 | `BLOCKN` blocks long and double Select (F7) and survives reboot (persisted by F21). | §6.6 wording |
+| H5 | The largest notification accepted vs `PoolCost` (F2). | §5.1 caps |
+| H6 | `BLOCKN` blocks long and double Select (F7) and survives reboot (persisted by F21); a 600–1000 ms Select hold does nothing on the firmware side. | §6.6 wording |
 | H7 | `FIND_AWTRIX` broadcast gets a reply on port 4211 (F12). | §5.5 step 2 |
 
 Each result is recorded in this spec (§1.2 table) before the dependent
