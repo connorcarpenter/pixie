@@ -219,7 +219,10 @@ internal/port/
   runtime.go    Display, Input, Sound, Sensors, Time (§6)
   log.go        Log (leveled lines; the cli adapter prints them)
   sys.go        SysProbe (doctor's exec/group/USB probes), TimeAPI
-                (health's time-service check)
+                (health's time-service check), ZoneSource (host zone:
+                Local, Lookup(name) → tz.Zone)
+  files.go      UserFiles (read user icons dir and icon paths)
+  flasher.go    Flasher and Part (firmware part value type)
   rand.go       Rand: Uint64(); adapter uses crypto/rand, tests a fake.
                 The run use case draws run_id, the callback token (first
                 use) and each app's seed from it.
@@ -232,7 +235,6 @@ internal/port/
                 the sender; the loop uses only Display (Frame, Status,
                 Stop), Sound, Sensors, Input.
   config.go     ConfigStore
-  flasher.go    Flasher
   hub.go        Hub, Session (§7.4; interface only)
 
 internal/usecase/
@@ -347,7 +349,7 @@ type ClockOpener interface {
 scroll speed, case); `adapter/awtrixhttp` maps them to `core/awtrix`
 types. `core/health` turns `ClockStatus` (and a separately gathered local
 `Env`: time-API reachability, host time zone) into `[]Result`. Use cases
-that need apps call `usecase.NeedAppHost(clock)`, which returns
+that need apps call `usecase/common.NeedAppHost(clock)`, which returns
 `ErrNeedsAwtrix` with the flash hint. No use case branches on firmware
 kind.
 
@@ -542,13 +544,13 @@ run as live.
 
 **Install policy** (decided by hardware check H4):
 
-- If an unreachable callback stalls the clock < 300 ms per edge, the
+- **Policy A (keep installed)**: if an unreachable callback stalls the clock < 300 ms per edge, the
   callback stays installed after `run` exits. Later runs from the same
   host and network need no reboot. `pixie run --uninstall` (refuses if a
   run is live; restores `button_callback` from `/dev.json.pixie-bak`, or
   removes the key; reboots; then deletes the backup) removes it
   (one reboot).
-- Otherwise the callback is installed at start and removed at exit (two
+- **Policy B (per session)**: otherwise the callback is installed at start and removed at exit (two
   reboots per session), and the README recommends an always-on host (e.g.
   a Raspberry Pi), which makes the stall moot.
 
