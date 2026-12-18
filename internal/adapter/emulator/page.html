@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{.Title}} - pixie emulator</title>
+<style>
+  body { background: #1b1b1b; color: #ccc; font: 14px system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; margin: 40px; }
+  .clock { background: #0a0a0a; padding: 18px 22px; border-radius: 14px; box-shadow: 0 6px 30px #000; }
+  canvas { display: block; }
+  .controls { margin-top: 16px; display: flex; gap: 12px; align-items: center; }
+  button { background: #333; color: #eee; border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; user-select: none; }
+  button.down { background: #666; }
+  .note { margin-top: 12px; color: #888; }
+</style>
+</head>
+<body>
+<div class="clock"><canvas id="m"></canvas></div>
+<div class="controls">
+  <button data-b="left">◀ Left</button>
+  <button data-b="select">● Select</button>
+  <button data-b="right">Right ▶</button>
+  <span id="info"></span>
+</div>
+<div class="note">Keys: ← left, ↓ / Enter / Space select, → right. Click the page once to allow sound.{{if .Note}}<br>{{.Note}}{{end}}</div>
+<script>
+const LED = 22, GAP = 3;
+const cv = document.getElementById("m");
+const ctx = cv.getContext("2d");
+let W = 32, H = 8;
+function size(w, h) { W = w; H = h; cv.width = W * LED; cv.height = H * LED; }
+size(32, 8);
+function draw(f) {
+  ctx.fillStyle = "#0a0a0a";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < W * H; i++) {
+    const hex = f.substr(i * 6, 6);
+    const x = (i % W) * LED + GAP / 2, y = Math.floor(i / W) * LED + GAP / 2;
+    const lit = hex !== "000000";
+    ctx.shadowBlur = lit ? 6 : 0;
+    ctx.shadowColor = "#" + hex;
+    ctx.fillStyle = lit ? "#" + hex : "#141414";
+    ctx.fillRect(x, y, LED - GAP, LED - GAP);
+  }
+  ctx.shadowBlur = 0;
+}
+let anim = null, animTimer = null;
+function stopAnim() { if (animTimer) clearTimeout(animTimer); anim = null; animTimer = null; }
+function playAnim(a, k) {
+  anim = a;
+  draw(a.frames[k]);
+  document.getElementById("info").textContent = "frame " + (k + 1) + " / " + a.frames.length;
+  animTimer = setTimeout(() => playAnim(a, (k + 1) % a.frames.length), a.delays[k]);
+}
+// RTTTL with Web Audio.
+let audio = null;
+document.addEventListener("click", () => { if (!audio) audio = new AudioContext(); });
+const NOTES = {c:0, d:2, e:4, f:5, g:7, a:9, b:11, h:11};
+function playRTTTL(s) {
+  if (!audio) audio = new AudioContext();
+  const parts = s.split(":");
+  if (parts.length < 3) return;
+  let d = 4, o = 6, bpm = 63;
+  for (const kv of parts[1].split(",")) {
+    const [k, v] = kv.trim().split("=");
+    if (k === "d") d = +v; else if (k === "o") o = +v; else if (k === "b") bpm = +v;
+  }
+  const whole = 4 * 60 / bpm;
+  let t = audio.currentTime + 0.02;
+  for (const raw of parts[2].split(",")) {
+    const m = raw.trim().toLowerCase().match(/^(\d*)([a-hp])(#?)(\.?)(\d?)(\.?)$/);
+    if (!m) continue;
+    let len = whole / (m[1] ? +m[1] : d);
+    if (m[4] || m[6]) len *= 1.5;
+    if (m[2] !== "p") {
+      const oct = m[5] ? +m[5] : o;
+      const semis = NOTES[m[2]] + (m[3] ? 1 : 0) + 12 * (oct - 4) - 9;
+      const osc = audio.createOscillator(), g = audio.createGain();
+      osc.type = "square";
+      osc.frequency.value = 440 * Math.pow(2, semis / 12);
+      g.gain.value = 0.05;
+      osc.connect(g).connect(audio.destination);
+      osc.start(t); osc.stop(t + len * 0.9);
+    }
+    t += len;
+  }
+}
+const es = new EventSource("/events");
+es.addEventListener("frame", ev => { stopAnim(); size(32, 8); draw(ev.data); });
+es.addEventListener("anim", ev => { stopAnim(); const a = JSON.parse(ev.data); size(a.w, a.h); playAnim(a, 0); });
+es.addEventListener("sound", ev => playRTTTL(ev.data));
+es.onerror = () => { document.getElementById("info").textContent = "pixie stopped"; };
+// Buttons.
+const KEYS = {ArrowLeft: "left", ArrowRight: "right", ArrowDown: "select", Enter: "select", " ": "select"};
+const held = {};
+function edge(b, down) {
+  if (!!held[b] === down) return;
+  held[b] = down;
+  document.querySelector('[data-b="' + b + '"]').classList.toggle("down", down);
+  fetch("/key", {method: "POST", body: b + ":" + (down ? 1 : 0)});
+}
+document.addEventListener("keydown", e => { const b = KEYS[e.key]; if (b) { e.preventDefault(); edge(b, true); } });
+document.addEventListener("keyup", e => { const b = KEYS[e.key]; if (b) { e.preventDefault(); edge(b, false); } });
+for (const el of document.querySelectorAll("[data-b]")) {
+  el.addEventListener("pointerdown", () => edge(el.dataset.b, true));
+  el.addEventListener("pointerup", () => edge(el.dataset.b, false));
+  el.addEventListener("pointerleave", () => edge(el.dataset.b, false));
+}
+</script>
+</body>
+</html>

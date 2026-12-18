@@ -1,7 +1,12 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+
+	"github.com/connorcarpenter/pixie/internal/adapter/emulator"
+	"github.com/connorcarpenter/pixie/internal/core/sprite"
+	"github.com/connorcarpenter/pixie/internal/usecase/preview"
 
 	"github.com/spf13/cobra"
 
@@ -25,6 +30,7 @@ func messageCmd(app *App) *cobra.Command {
 		rainbow bool
 		only    bool
 		keep    bool
+		browser bool
 	)
 	cmd := &cobra.Command{
 		Use:   "message <text>",
@@ -46,6 +52,20 @@ func messageCmd(app *App) *cobra.Command {
 			ctx := cmd.Context()
 			if rainbow && color != "" {
 				return fmt.Errorf("give --rainbow or --color, not both")
+			}
+			if browser {
+				var sp *sprite.Sprite
+				if icon != "" {
+					ic, err := app.registry().Find(icon)
+					if err != nil {
+						return err
+					}
+					sp = &ic.Sprite
+				}
+				anim := preview.Message(args[0], sp, color, rainbow)
+				return app.emulate(ctx, args[0], preview.Note, true, func(_ context.Context, e *emulator.Emulator) error {
+					return e.PlayAnim(anim)
+				})
 			}
 			iconData, err := app.registry().GIF(icon)
 			if err != nil {
@@ -77,6 +97,7 @@ func messageCmd(app *App) *cobra.Command {
 	cmd.Flags().StringVar(&icon, "icon", "", "icon before the text: an icon name (pixie icons list), or the path of an 8x8 .gif or .pix")
 	cmd.Flags().BoolVar(&rainbow, "rainbow", false, "fade each letter through the rainbow")
 	cmd.Flags().BoolVar(&only, "only", false, "make the message the only app, with no app rotation")
+	cmd.Flags().BoolVar(&browser, "preview", false, "show an approximation in the browser emulator instead of on the clock")
 	cmd.Flags().BoolVar(&keep, "keep-case", true, "show lowercase letters as typed instead of uppercase")
 	cmd.AddCommand(messageStopCmd(app))
 	return cmd

@@ -14,6 +14,7 @@ import (
 
 	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp"
 	"github.com/connorcarpenter/pixie/internal/adapter/buttons"
+	"github.com/connorcarpenter/pixie/internal/adapter/emulator"
 	"github.com/connorcarpenter/pixie/internal/adapter/rand"
 	"github.com/connorcarpenter/pixie/internal/apps"
 	"github.com/connorcarpenter/pixie/internal/core/appkit"
@@ -31,6 +32,7 @@ func runCmd(app *App) *cobra.Command {
 		yes       bool
 		reset     bool
 		uninstall bool
+		emulated  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run [app]",
@@ -46,7 +48,7 @@ func runCmd(app *App) *cobra.Command {
 			"button presses on TCP port --listen; a firewall must let the clock in.\n\n" +
 			"Button input has not yet been verified on real hardware.\n\n" +
 			"If pixie crashes, run: pixie run --reset",
-		Example: "  pixie run\n  pixie run snake --yes\n  pixie run --reset",
+		Example: "  pixie run\n  pixie run snake --yes\n  pixie run --emulator\n  pixie run --reset",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			start := ""
@@ -56,6 +58,9 @@ func runCmd(app *App) *cobra.Command {
 					return fmt.Errorf("no app %q; the apps are: %s", args[0], appIDs(reg.All()))
 				}
 				start = args[0]
+			}
+			if emulated {
+				return app.runEmulated(cmd.Context(), start)
 			}
 			if reset && uninstall {
 				return errors.New("use --reset or --uninstall, not both")
@@ -67,6 +72,7 @@ func runCmd(app *App) *cobra.Command {
 	cmd.Flags().IntVar(&listen, "listen", buttons.DefaultPort, "TCP port for the clock's button callbacks")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask before restarting the clock")
 	cmd.Flags().BoolVar(&reset, "reset", false, "restore a clock left blocked by a crashed run")
+	cmd.Flags().BoolVar(&emulated, "emulator", false, "run the apps in the browser emulator instead of on a clock")
 	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "remove pixie's button callback from the clock")
 	return cmd
 }
@@ -246,4 +252,23 @@ func firewallHint(p int) string {
 	return fmt.Sprintf("Check that your firewall lets the clock reach TCP port %d, e.g.\n"+
 		"  sudo firewall-cmd --add-port=%d/tcp      (firewalld)\n"+
 		"  sudo ufw allow %d/tcp                    (ufw)", p, p, p)
+}
+
+// runEmulated runs the apps in the browser emulator until Quit or Ctrl+C.
+func (a *App) runEmulated(ctx context.Context, start string) error {
+	zone, err := a.Zones.Local()
+	if err != nil {
+		return err
+	}
+	return a.emulate(ctx, "pixie run", "", false, func(ctx context.Context, e *emulator.Emulator) error {
+		loop := &runs.Loop{
+			Apps: apps.Registry(), Display: e, Input: e, Sound: e, Sensors: e,
+			Config: a.Config, Rand: rand.Crypto{}, Time: a.Time, Zone: zone, Log: a.log(), Start: start,
+		}
+		err := loop.Run(ctx)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	})
 }

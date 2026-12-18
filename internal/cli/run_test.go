@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/connorcarpenter/pixie/internal/adapter/awtrixhttp/awtrixtest"
 	"github.com/connorcarpenter/pixie/internal/adapter/stockhttp/stocktest"
@@ -54,5 +56,38 @@ func TestRunRefusesStockClock(t *testing.T) {
 	f := testApp(t, "")
 	if err := run(f.App, "run", "--ip", c.Host()); err == nil || !strings.Contains(err.Error(), "flash --awtrix3") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRunEmulatorQuitsFromDesktop(t *testing.T) {
+	f := testApp(t, "")
+	done := make(chan error, 1)
+	f.OpenBrowser = func(url string) error {
+		go func() {
+			// Desktop: Left wraps to Quit (the last item); tap Select.
+			for _, k := range []string{"left:1", "left:0", "select:1", "select:0"} {
+				resp, err := http.Post(url+"key", "text/plain", strings.NewReader(k))
+				if err != nil {
+					done <- err
+					return
+				}
+				resp.Body.Close()
+			}
+			done <- nil
+		}()
+		return nil
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- run(f.App, "run", "--emulator") }()
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run did not quit")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

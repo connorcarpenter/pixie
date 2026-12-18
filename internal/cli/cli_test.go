@@ -384,7 +384,7 @@ func TestDemoPreviewServesEmulatorWithName(t *testing.T) {
 	if err := root.ExecuteContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(page, "robot.gif - pixie preview") || !strings.Contains(page, "const FRAMES = [") {
+	if !strings.Contains(page, "robot.gif - pixie emulator") || !strings.Contains(page, `new EventSource("/events")`) {
 		t.Errorf("page does not look like the emulator: %.200s", page)
 	}
 }

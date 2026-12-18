@@ -1,15 +1,17 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/adapter/emulator"
+	"github.com/connorcarpenter/pixie/internal/core/gifcodec"
 	"github.com/connorcarpenter/pixie/internal/core/scene"
 	"github.com/connorcarpenter/pixie/internal/port"
-	"github.com/connorcarpenter/pixie/internal/preview"
 	"github.com/connorcarpenter/pixie/internal/usecase/clocks"
 	"github.com/connorcarpenter/pixie/internal/usecase/show"
 )
@@ -60,15 +62,12 @@ func demoCmd(app *App) *cobra.Command {
 				}
 			}
 			if browser {
-				page, err := preview.Decode(data, filepath.Base(args[0]))
+				anim, err := gifcodec.Decode(data)
 				if err != nil {
 					return err
 				}
-				return preview.Serve(ctx, page, func(url string) {
-					app.printf("Preview at %s (press Ctrl+C to stop)\n", url)
-					if err := app.OpenBrowser(url); err != nil {
-						app.printf("Open the address in your browser: %v\n", err)
-					}
+				return app.emulate(ctx, filepath.Base(args[0]), "", true, func(_ context.Context, e *emulator.Emulator) error {
+					return e.PlayAnim(anim)
 				})
 			}
 			return app.withClock(ctx, t, "", changes, func(f clocks.Found) error {
