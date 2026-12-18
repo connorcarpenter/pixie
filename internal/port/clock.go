@@ -4,6 +4,7 @@ package port
 
 import (
 	"context"
+	"errors"
 
 	"github.com/connorcarpenter/pixie/internal/core/health"
 	"github.com/connorcarpenter/pixie/internal/core/tz"
@@ -111,3 +112,12 @@ type Target struct {
 type ClockOpener interface {
 	Open(ctx context.Context, t Target) (Clock, error)
 }
+
+// ErrNotClock means the host answered, but it is not a TC001 clock.
+var ErrNotClock = errors.New("not a TC001 clock")
+
+// OpenerFunc adapts a function to ClockOpener.
+type OpenerFunc func(ctx context.Context, t Target) (Clock, error)
+
+// Open calls f.
+func (f OpenerFunc) Open(ctx context.Context, t Target) (Clock, error) { return f(ctx, t) }
