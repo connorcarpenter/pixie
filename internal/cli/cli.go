@@ -132,7 +132,7 @@ func NewRoot(app *App) *cobra.Command {
 	}
 	root.PersistentFlags().BoolVarP(&app.Verbose, "verbose", "v", false, "print what pixie does on the network")
 	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), messageCmd(app), notifyCmd(app),
-		appsCmd(app), clocksCmd(app), iconsCmd(app), doctorCmd(app), deviceCmd(app))
+		appsCmd(app), runCmd(app), clocksCmd(app), iconsCmd(app), doctorCmd(app), deviceCmd(app))
 	return root
 }
 

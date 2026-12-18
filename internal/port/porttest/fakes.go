@@ -289,6 +289,10 @@ type RunHost struct {
 	Reboots  int
 	Calls    []string
 	Err      error
+	// FailOn fails calls whose name (as in Calls) is in it.
+	FailOn map[string]bool
+	// AfterWrite runs after each WriteRunFile (e.g. another run racing).
+	AfterWrite func(h *RunHost)
 }
 
 var _ port.RunHost = (*RunHost)(nil)
@@ -297,6 +301,9 @@ func (h *RunHost) call(name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.Calls = append(h.Calls, name)
+	if h.FailOn[name] {
+		return ErrFake
+	}
 	return h.Err
 }
 
@@ -315,6 +322,9 @@ func (h *RunHost) WriteRunFile(_ context.Context, s port.RunState) error {
 		return err
 	}
 	h.Run = &s
+	if h.AfterWrite != nil {
+		h.AfterWrite(h)
+	}
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,12 +312,12 @@ func TestRebootReportsHTTPErrors(t *testing.T) {
 }
 
 func TestRebootGivesUpWhenContextEnds(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/reboot" {
 			return
 		}
-		calls++
+		calls.Add(1)
 		http.Error(w, "down", http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
@@ -327,8 +328,8 @@ func TestRebootGivesUpWhenContextEnds(t *testing.T) {
 	err := c.Reboot(tctx)
 	// The last poll may itself hit the deadline under load, so the last
 	// error is a 503 or that timeout.
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "last error") || calls == 0 {
-		t.Errorf("err = %v, calls = %d", err, calls)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "last error") || calls.Load() == 0 {
+		t.Errorf("err = %v, calls = %d", err, calls.Load())
 	}
 }
 

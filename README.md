@@ -43,6 +43,7 @@ Until then, `pixie` runs `esptool` through `sg dialout`.
 | `pixie notify <text>`            | AWTRIX 3 only. Shows the text once. Add `--icon`, `--rtttl` (a melody), `--hold`.            |
 | `pixie apps list`                | AWTRIX 3 only. Lists the custom apps in rotation, and which ones pixie made.                 |
 | `pixie apps stop <name>`         | Removes a custom app. Apps that pixie did not make need `--force`.                           |
+| `pixie run [app]`                | AWTRIX 3 only. Interactive apps: a Desktop, Snake, a Clock face. Buttons come back to pixie (not yet verified on hardware). `--reset` after a crash. |
 | `pixie clocks`                   | Lists the clocks pixie remembers; `*` marks the default.                                     |
 | `pixie clocks forget\|rename`    | Forgets or renames a remembered clock.                                                       |
 | `pixie icons list`               | Lists the icons for `--icon`: built-in ones and yours.                                       |
