@@ -1,0 +1,13 @@
+# crab
+size 11x8
+palette O #FF7800
+palette K #3C190A
+frame 100ms
+..K.....K..
+..O.....O..
+O.OOOOOOO.O
+OOOOOOOOOOO
+.OOOOOOOOO.
+..OOOOOOO..
+.O.O...O.O.
+O...O.O...O

@@ -1,0 +1,14 @@
+# dog
+size 8x8
+palette P #C81E7D
+palette K #3C190A
+palette F #C88C46
+frame 100ms
+..FFFF..
+KFFFFFFK
+KFKFFKFK
+KFFFFFFK
+.FFKKFF.
+..FFFF..
+...PP...
+........

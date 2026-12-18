@@ -1,0 +1,17 @@
+# cat
+size 7x8
+palette G #00961E
+palette W #DCDCDC
+palette O #FF7800
+palette P #C81E7D
+palette K #3C190A
+palette A #8C8C8C
+frame 100ms
+O.....K
+OO...KK
+OOOWKKK
+OGOWKGK
+WWWPWWW
+AWWWOOA
+.WWOOW.
+..W.W..

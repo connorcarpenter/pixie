@@ -1,0 +1,13 @@
+# robot
+size 13x8
+palette W #DCDCDC
+palette P #C81E7D
+frame 100ms
+W...........W
+.W.WWWWWWW.W.
+..WPPPPPPPW..
+..WPWPPPWPW..
+..WPPPPPPPW..
+..WPPWWWPPW..
+..WPPPPPPPW..
+...WWWWWWW...

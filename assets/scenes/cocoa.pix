@@ -1,0 +1,15 @@
+# cocoa
+size 7x8
+palette R #E60000
+palette T #6E3C14
+palette W #DCDCDC
+palette A #8C8C8C
+frame 100ms
+.A..A..
+..A..A.
+.A..A..
+RWTWR..
+RRRRRR.
+RRRRR.R
+RRRRRR.
+.RRR...

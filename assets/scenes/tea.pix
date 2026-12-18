@@ -1,0 +1,14 @@
+# tea
+size 7x8
+palette T #6E3C14
+palette W #DCDCDC
+palette A #8C8C8C
+frame 100ms
+.A..A..
+..A..A.
+.A..A..
+WWWWW..
+WTTTWW.
+WTTTW.W
+WTTTWW.
+.WWW...

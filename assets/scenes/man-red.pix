@@ -1,0 +1,16 @@
+# man-red
+size 5x8
+palette G #00961E
+palette H #4646A0
+palette N #D2460A
+palette S #F0AA78
+palette K #3C190A
+frame 100ms
+.NNN.
+NKSKN
+.SSS.
+.NNN.
+GGGGG
+SGGGS
+.HHH.
+.H.H.

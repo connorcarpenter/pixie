@@ -1,0 +1,15 @@
+# cola
+size 5x8
+palette R #E60000
+palette W #DCDCDC
+palette C #8CD2FF
+palette L #8C280F
+frame 100ms
+...R.
+..R..
+CWRWC
+CLRLC
+CLWLC
+CLLLC
+CLLLC
+.CCC.

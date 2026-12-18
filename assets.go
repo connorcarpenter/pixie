@@ -1,11 +1,62 @@
-// Package pixie holds the firmware images that the pixie CLI writes to the clock.
+// Package pixie holds the files that the pixie CLI embeds: the firmware
+// images it writes to the clock, and the .pix art of scenes and icons.
 package pixie
 
 import (
-	_ "embed"
+	"embed"
+	"io/fs"
+	"path"
 
+	"github.com/connorcarpenter/pixie/internal/core/gifcodec"
+	"github.com/connorcarpenter/pixie/internal/core/scene"
+	"github.com/connorcarpenter/pixie/internal/core/sprite"
 	"github.com/connorcarpenter/pixie/internal/flash"
 )
+
+//go:embed assets/scenes/*.pix assets/icons/*.pix
+var assets embed.FS
+
+// pixFiles returns the .pix files in an assets folder, keyed by file name.
+func pixFiles(dir string) (map[string][]byte, error) {
+	names, err := fs.Glob(assets, path.Join("assets", dir, "*.pix"))
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	for _, n := range names {
+		data, err := assets.ReadFile(n)
+		if err != nil {
+			return nil, err
+		}
+		files[path.Base(n)] = data
+	}
+	return files, nil
+}
+
+// SceneArt returns the figure art of the built-in scenes.
+func SceneArt() (scene.Art, error) {
+	files, err := pixFiles("scenes")
+	if err != nil {
+		return nil, err
+	}
+	return scene.ParseArt(files)
+}
+
+// IconFiles returns the built-in icons as .pix sources, keyed by file name.
+func IconFiles() (map[string][]byte, error) { return pixFiles("icons") }
+
+// HeartIcon returns the built-in beating heart icon as an 8×8 GIF.
+func HeartIcon() ([]byte, error) {
+	data, err := assets.ReadFile("assets/icons/heart.pix")
+	if err != nil {
+		return nil, err
+	}
+	s, err := sprite.ParsePix(data)
+	if err != nil {
+		return nil, err
+	}
+	return gifcodec.EncodeSprite(s)
+}
 
 var (
 	//go:embed backup/tc001-stock-1.7.6.bin

@@ -1,0 +1,13 @@
+# n-logo
+size 8x8
+palette U #2B7CFF
+palette M #5CB3FF
+frame 100ms
+UU....MM
+UUU...MM
+UUUU..MM
+UU.UU.MM
+UU..UUMM
+UU...UMM
+UU....MM
+UU....MM

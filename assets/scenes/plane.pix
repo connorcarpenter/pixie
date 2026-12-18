@@ -1,0 +1,15 @@
+# plane
+size 14x8
+palette R #E60000
+palette B #285AFF
+palette W #DCDCDC
+palette A #8C8C8C
+frame 100ms
+...........R..
+...........RR.
+A.WWWWWWWWWWRR
+AWWBWWWWWWWWWR
+A.WWWWWWWWWW..
+...RRRRRRR....
+..............
+..............

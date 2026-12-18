@@ -1,0 +1,16 @@
+# man-long-brown
+size 5x8
+palette G #00961E
+palette T #6E3C14
+palette H #4646A0
+palette S #F0AA78
+palette K #3C190A
+frame 100ms
+.TTT.
+TKSKT
+TSSST
+TTTTT
+GTTTG
+SGGGS
+.HHH.
+.H.H.
