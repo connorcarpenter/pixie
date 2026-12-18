@@ -126,3 +126,15 @@ func TestLocalIPAndToken(t *testing.T) {
 		t.Errorf("tokens %q %q", a, b)
 	}
 }
+
+func TestAliveIsPerListener(t *testing.T) {
+	a, b := listen(t, "10.9.9.9"), listen(t, "10.9.9.9")
+	// The dead run's alive path, asked of a new listener (same token).
+	old := strings.Replace(a.AliveURL(), a.URL(), b.URL(), 1)
+	if old == b.AliveURL() {
+		t.Fatal("two listeners share an alive path")
+	}
+	if NewLiveCheck().Alive(t.Context(), old) {
+		t.Error("a new listener answered for the old run's alive URL")
+	}
+}

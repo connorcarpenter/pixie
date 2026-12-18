@@ -55,6 +55,7 @@ func LocalIP(clockHost string) (net.IP, error) {
 // liveness checks. It implements port.Input.
 type Listener struct {
 	token  string
+	inst   string // per-process id in the alive URL: a new run never answers for a dead one
 	srv    *http.Server
 	ln     net.Listener
 	raw    chan input.Edge
@@ -75,12 +76,16 @@ func Listen(addr, token, clockIP string, log port.Log) (*Listener, error) {
 	if log == nil {
 		log = port.NopLog{}
 	}
+	inst, err := NewToken()
+	if err != nil {
+		return nil, err
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listening for buttons on %s: %w", addr, err)
 	}
 	l := &Listener{
-		token: token, ln: ln, log: log, clock: clockIP,
+		token: token, inst: inst, ln: ln, log: log, clock: clockIP,
 		raw:    make(chan input.Edge, BufferEdges),
 		resets: make(chan struct{}, 1),
 		first:  make(chan struct{}),
@@ -99,7 +104,7 @@ func Listen(addr, token, clockIP string, log port.Log) (*Listener, error) {
 func (l *Listener) URL() string { return "http://" + l.ln.Addr().String() + "/b/" + l.token }
 
 // AliveURL is the liveness URL recorded in the run file.
-func (l *Listener) AliveURL() string { return l.URL() + "/alive" }
+func (l *Listener) AliveURL() string { return l.URL() + "/alive/" + l.inst }
 
 // SetClock updates the clock address callbacks must come from.
 func (l *Listener) SetClock(ip string) {
@@ -127,7 +132,7 @@ func (l *Listener) Close() error {
 func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	base := "/b/" + l.token
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == base+"/alive":
+	case r.Method == http.MethodGet && r.URL.Path == base+"/alive/"+l.inst:
 		io.WriteString(w, "OK")
 	case r.Method == http.MethodPost && r.URL.Path == base && l.fromClock(r):
 		body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -120,6 +121,12 @@ func (a *App) runApps(ctx context.Context, o runOptions) error {
 		RunID: runID, Owner: hostname + ":" + strconv.Itoa(os.Getpid()),
 		Yes: o.yes, Confirm: a.confirm,
 		FirewallHint: firewallHint(o.listen),
+		// Ctrl+C during the undo of a failed start stops it (a reboot wait
+		// can otherwise hang forever if the clock does not come back).
+		CleanupCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			a.printf("Restoring the clock (Ctrl+C to skip)…\n")
+			return signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM)
+		},
 	}
 	switch {
 	case o.reset:
@@ -138,10 +145,14 @@ func (a *App) runApps(ctx context.Context, o runOptions) error {
 		return err
 	}
 	defer l.Close()
+	var moved atomic.Value // the clock's latest host, if the sender found it elsewhere
 	sender := c.NewSender(awtrixhttp.SenderOptions{
 		Time: a.Time, Log: a.log(),
 		Resolve: func(ctx context.Context) (string, error) { return a.findAgain(ctx, f.Info) },
-		OnHost:  func(h string) { l.SetClock(hostOnly(h)) },
+		OnHost: func(h string) {
+			l.SetClock(hostOnly(h))
+			moved.Store(h)
+		},
 	})
 	defer sender.Stop()
 	sess.Show = func(ctx context.Context, text string) error {
@@ -173,6 +184,9 @@ func (a *App) runApps(ctx context.Context, o runOptions) error {
 	loopErr := loop.Run(runCtx)
 	stopSignals()
 	sender.Stop()
+	if h, ok := moved.Load().(string); ok {
+		c.T.Base = "http://" + h // Restore must talk to where the clock is now
+	}
 	// A second Ctrl+C cancels the restore.
 	restoreCtx, stopRestore := signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM)
 	defer stopRestore()

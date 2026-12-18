@@ -63,6 +63,9 @@ type Session struct {
 	Show func(ctx context.Context, text string) error
 	// FirewallHint is printed when no button callback arrives.
 	FirewallHint string
+	// CleanupCtx makes the context used to undo a failed Start (default:
+	// ctx without its cancellation). The CLI ties it to Ctrl+C.
+	CleanupCtx func(ctx context.Context) (context.Context, context.CancelFunc)
 
 	state     port.RunState
 	installed bool // start wrote our callback
@@ -154,7 +157,9 @@ func (s *Session) Start(ctx context.Context, l Listener) error {
 		return err
 	}
 	fail := func(err error) error {
-		if rerr := s.Restore(context.WithoutCancel(ctx)); rerr != nil {
+		cctx, cancel := s.cleanupCtx(ctx)
+		defer cancel()
+		if rerr := s.Restore(cctx); rerr != nil {
 			return errors.Join(err, rerr)
 		}
 		return err
@@ -197,7 +202,10 @@ func (s *Session) Start(ctx context.Context, l Listener) error {
 	}
 	// 9. Running.
 	if err := s.ours(ctx); err != nil {
-		return err
+		if errors.Is(err, ErrRace) {
+			return err // another run owns the clock and its cleanup now
+		}
+		return fail(err)
 	}
 	s.state.Phase = port.PhaseRunning
 	if err := h.WriteRunFile(ctx, s.state); err != nil {
@@ -229,6 +237,15 @@ func (s *Session) ours(ctx context.Context) error {
 		return ErrRace
 	}
 	return nil
+}
+
+// cleanupCtx is the context for undoing a failed Start: not the
+// (possibly cancelled) run context.
+func (s *Session) cleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.CleanupCtx != nil {
+		return s.CleanupCtx(ctx)
+	}
+	return context.WithCancel(context.WithoutCancel(ctx))
 }
 
 // Restore undoes the run (§6.6 restore). Use a context that is not the

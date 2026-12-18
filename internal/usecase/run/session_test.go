@@ -392,3 +392,42 @@ func TestUninstall(t *testing.T) {
 		t.Errorf("cb=%v backup=%v", *h.DevCB, h.BackupOK)
 	}
 }
+
+// flakyRead fails the next ReadRunFile once it is armed.
+type flakyRead struct {
+	*porttest.RunHost
+	armed bool
+}
+
+func (f *flakyRead) ReadRunFile(ctx context.Context) (port.RunState, bool, error) {
+	if f.armed {
+		f.armed = false
+		return port.RunState{}, false, errors.New("timeout")
+	}
+	return f.RunHost.ReadRunFile(ctx)
+}
+
+// armer arms the flaky read during the input check.
+type armer struct {
+	fakeListener
+	f *flakyRead
+}
+
+func (l armer) First() <-chan struct{} {
+	l.f.armed = true
+	return l.first
+}
+
+func TestStartFinalReadBackErrorRestores(t *testing.T) {
+	h := clean()
+	f := &flakyRead{RunHost: h}
+	r := newSess(h)
+	r.s.Host = f
+	r.s.Yes = true
+	if err := r.s.Start(context.Background(), armer{pressed(), f}); err == nil {
+		t.Fatal("start succeeded")
+	}
+	if h.Blockn || h.Run != nil || (h.DevCB != nil && *h.DevCB == ourURL) {
+		t.Errorf("clock left taken over: blockn=%v run=%v cb=%v", h.Blockn, h.Run, h.DevCB)
+	}
+}
