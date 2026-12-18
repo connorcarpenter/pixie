@@ -36,6 +36,8 @@ Until then, `pixie` runs `esptool` through `sg dialout`.
 | `pixie demo <gif>`           | AWTRIX 3 only. Makes the GIF the only app on the clock. It stays after a power cycle.            |
 | `pixie demo <gif> --preview` | Shows the GIF in a browser emulator. It does not change the clock.                               |
 | `pixie demo stop`            | Removes the demo and turns the built-in apps on again.                                           |
+| `pixie message <text>`       | AWTRIX 3 only. Scrolls the text. Add `--icon heart`, `--rainbow`, `--effect`, or `--only`.         |
+| `pixie message stop`         | Removes the message and turns the built-in apps on again.                                        |
 | `pixie device health`        | Reads the clock (firmware, Wi-Fi, battery, memory, time) and fails if its time can be wrong.     |
 | `pixie doctor [--fix]`       | Checks esptool, the `dialout` group, the USB connection, and the clocks on the network.          |
 

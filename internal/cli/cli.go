@@ -78,7 +78,7 @@ func NewRoot(app *App) *cobra.Command {
 			"Wi-Fi and time setup, and shows scrolling GIF scenes on it.",
 		SilenceUsage: true,
 	}
-	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), doctorCmd(app), deviceCmd(app))
+	root.AddCommand(flashCmd(app), setupCmd(app), demoCmd(app), messageCmd(app), doctorCmd(app), deviceCmd(app))
 	return root
 }
 

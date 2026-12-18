@@ -224,6 +224,36 @@ func WaitFor(ctx context.Context, try func(context.Context) error) error {
 	}
 }
 
+// ShowCustom saves a custom app from fields (the AWTRIX 3 custom app JSON, for
+// example text, color or effect). If icon is not nil, ShowCustom uploads it as
+// /ICONS/<name>.gif and uses it as the app icon. If only is true, it turns off
+// app rotation and the built-in apps so the app is the only one. It reboots
+// so the GIF player loads the new icon, and switches to the app.
+func (a *Awtrix) ShowCustom(ctx context.Context, name string, fields map[string]any, icon []byte, only bool) error {
+	app := map[string]any{"save": true}
+	for k, v := range fields {
+		app[k] = v
+	}
+	if icon != nil {
+		if err := a.Upload(ctx, "/ICONS/"+name+".gif", icon); err != nil {
+			return err
+		}
+		app["icon"] = name
+	}
+	if err := a.PostJSON(ctx, "/api/custom?name="+url.QueryEscape(name), app); err != nil {
+		return err
+	}
+	if only {
+		if err := a.PostJSON(ctx, "/api/settings", appSettings(false)); err != nil {
+			return err
+		}
+	}
+	if err := a.Reboot(ctx); err != nil {
+		return err
+	}
+	return a.PostJSON(ctx, "/api/switch", map[string]any{"name": name})
+}
+
 // ShowApp uploads gif as the icon of a saved custom app, turns off the app
 // rotation and the built-in apps so the app is the only one (also after a power
 // cycle), reboots so the GIF player loads the new file, and switches to the app.
