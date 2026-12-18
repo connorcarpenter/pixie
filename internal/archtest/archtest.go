@@ -177,7 +177,7 @@ func importRule(pkg, imp string) string {
 			list = appsStd
 		case under(pkg, "core"):
 			list = coreStd
-		case under(pkg, "usecase"):
+		case under(pkg, "usecase"), strings.HasPrefix(pkg, "port/"):
 			list = usecaseStd
 		default:
 			list = portStd
@@ -208,8 +208,8 @@ func importRule(pkg, imp string) string {
 		if under(dep, "core") || under(dep, "apps") || dep == "port" || under(dep, "usecase") {
 			return ""
 		}
-	default: // port
-		if under(dep, "core") {
+	default: // port; its fakes (port/porttest) may also import port
+		if under(dep, "core") || (strings.HasPrefix(pkg, "port/") && dep == "port") {
 			return ""
 		}
 	}

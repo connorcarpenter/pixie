@@ -1,2 +1,4 @@
+internal/port/porttest/f.go:4: import not allowed: net/http
+internal/port/porttest/f.go:7: import not allowed: internal/adapter/sys
 internal/port/x.go:5: import not allowed: net/http
 internal/port/x.go:7: import not allowed: internal/usecase/run
