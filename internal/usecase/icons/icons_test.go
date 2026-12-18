@@ -18,7 +18,7 @@ type files struct {
 }
 
 func (f files) Icons() (map[string][]byte, error) { return f.icons, nil }
-func (f files) IconDir() string                    { return "/home/u/.config/pixie/icons" }
+func (f files) IconDir() string                   { return "/home/u/.config/pixie/icons" }
 func (f files) ReadFile(p string) ([]byte, error) {
 	if d, ok := f.disk[p]; ok {
 		return d, nil

@@ -74,8 +74,8 @@ func (l *liveRuns) Alive(_ context.Context, url string) bool { return l.urls[url
 type userFiles struct{ icons map[string][]byte }
 
 func (u userFiles) Icons() (map[string][]byte, error) { return u.icons, nil }
-func (userFiles) IconDir() string                      { return "/home/ben/.config/pixie/icons" }
-func (userFiles) ReadFile(p string) ([]byte, error)    { return os.ReadFile(p) }
+func (userFiles) IconDir() string                     { return "/home/ben/.config/pixie/icons" }
+func (userFiles) ReadFile(p string) ([]byte, error)   { return os.ReadFile(p) }
 
 func denver(t *testing.T) tz.Zone {
 	t.Helper()
