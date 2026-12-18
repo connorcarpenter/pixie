@@ -1,4 +1,4 @@
 internal/core/awtrix/x.go:4: import not allowed: embed
 internal/core/awtrix/x.go:5: import not allowed: os
-internal/core/awtrix/x.go:7: import not allowed: github.com/spf13/cobra
-internal/core/awtrix/x.go:8: import not allowed: internal/port
+internal/core/awtrix/x.go:7: import not allowed: internal/port
+internal/core/awtrix/x.go:8: import not allowed: github.com/spf13/cobra

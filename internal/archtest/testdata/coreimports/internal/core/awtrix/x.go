@@ -4,8 +4,8 @@ import (
 	"embed"
 	"os"
 
-	"github.com/spf13/cobra"
 	"github.com/connorcarpenter/pixie/internal/port"
+	"github.com/spf13/cobra"
 )
 
 var _ embed.FS
