@@ -1,4 +1,4 @@
-// Package font holds pixie's two pixel fonts as data.
+// Package font holds pixie's pixel fonts as data.
 package font
 
 import "strings"
@@ -9,10 +9,12 @@ type Font struct {
 	art    map[rune]string
 }
 
-// Big is 8 pixels tall; Small is 6 pixels tall, for text on a banner.
+// Big is 8 pixels tall; Small is 6 pixels tall, for text on a banner;
+// Tiny is 5 pixels tall and 3 wide, for labels next to an icon.
 var (
 	Big   = &Font{Height: 8, art: bigArt}
 	Small = &Font{Height: 6, art: smallArt}
+	Tiny  = &Font{Height: 5, art: tinyArt}
 )
 
 // Glyph returns the rows of the glyph for r after upper-casing, and false
@@ -138,4 +140,51 @@ var smallArt = map[rune]string{
 	'\'': "# # . . . .",
 	'-':  "... ... ### ... ... ...",
 	' ':  "... ... ... ... ... ...",
+}
+
+// tinyArt is the 5-pixel-tall font for labels, with the same characters as bigArt.
+var tinyArt = map[rune]string{
+	'\'': ".#. .#. ... ... ...",
+	' ':  "... ... ... ... ...",
+	'!':  ".#. .#. .#. ... .#.",
+	',':  "... ... ... .#. #..",
+	'-':  "... ... ### ... ...",
+	'.':  "... ... ... ... .#.",
+	'?':  "##. ..# .#. ... .#.",
+	'0':  "### #.# #.# #.# ###",
+	'1':  ".#. ##. .#. .#. ###",
+	'2':  "##. ..# .#. #.. ###",
+	'3':  "##. ..# .#. ..# ##.",
+	'4':  "#.# #.# ### ..# ..#",
+	'5':  "### #.. ##. ..# ##.",
+	'6':  ".## #.. ### #.# ###",
+	'7':  "### ..# .#. .#. .#.",
+	'8':  "### #.# ### #.# ###",
+	'9':  "### #.# ### ..# ##.",
+	'A':  ".#. #.# ### #.# #.#",
+	'B':  "##. #.# ##. #.# ##.",
+	'C':  ".## #.. #.. #.. .##",
+	'D':  "##. #.# #.# #.# ##.",
+	'E':  "### #.. ##. #.. ###",
+	'F':  "### #.. ##. #.. #..",
+	'G':  ".## #.. #.# #.# .##",
+	'H':  "#.# #.# ### #.# #.#",
+	'I':  "### .#. .#. .#. ###",
+	'J':  "..# ..# ..# #.# .#.",
+	'K':  "#.# #.# ##. #.# #.#",
+	'L':  "#.. #.. #.. #.. ###",
+	'M':  "#.# ### ### #.# #.#",
+	'N':  "##. #.# #.# #.# #.#",
+	'O':  ".#. #.# #.# #.# .#.",
+	'P':  "##. #.# ##. #.. #..",
+	'Q':  ".#. #.# #.# ##. .##",
+	'R':  "##. #.# ##. #.# #.#",
+	'S':  ".## #.. .#. ..# ##.",
+	'T':  "### .#. .#. .#. .#.",
+	'U':  "#.# #.# #.# #.# ###",
+	'V':  "#.# #.# #.# #.# .#.",
+	'W':  "#.# #.# ### ### #.#",
+	'X':  "#.# #.# .#. #.# #.#",
+	'Y':  "#.# #.# .#. .#. .#.",
+	'Z':  "### ..# .#. #.. ###",
 }

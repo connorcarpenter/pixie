@@ -6,7 +6,7 @@ import (
 )
 
 func TestFonts(t *testing.T) {
-	for _, f := range []*Font{Big, Small} {
+	for _, f := range []*Font{Big, Small, Tiny} {
 		for r, art := range f.art {
 			rows, ok := f.Glyph(r)
 			if !ok || len(rows) != f.Height {
@@ -24,6 +24,9 @@ func TestFonts(t *testing.T) {
 	}
 	if !Big.Has('a') || Big.Has('é') || Big.Has('ß') {
 		t.Error("Has")
+	}
+	if w := Tiny.Width("SNAKE"); w != 5*4-1 {
+		t.Errorf("Width(SNAKE) = %d", w)
 	}
 	if w := Big.Width("HI"); w != 5+1+3 {
 		t.Errorf("Width(HI) = %d", w)

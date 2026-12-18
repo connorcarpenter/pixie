@@ -1,0 +1,16 @@
+# door: an open door, for Quit, 8x8
+size 8x8
+palette . #000000
+palette f #8A8A8A
+palette d #A0522D
+palette k #FFD700
+palette l #FFF3B0
+frame 1000ms
+.ffffff.
+.fdddlf.
+.fdddlf.
+.fddklf.
+.fdddlf.
+.fdddlf.
+.fdddlf.
+.ffffff.
