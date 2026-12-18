@@ -39,15 +39,17 @@ Until then, `pixie` runs `esptool` through `sg dialout`.
 | `pixie demo <gif> --preview`     | Shows the GIF in a browser emulator. It does not change the clock.                           |
 | `pixie demo stop`                | Removes the demo and turns the built-in apps on again.                                       |
 | `pixie message <text>`           | AWTRIX 3 only. Scrolls the text. Add `--icon heart`, `--rainbow`, `--effect`, or `--only`.   |
+| `pixie message <text> --preview` | Shows an approximation in the browser emulator (pixie's font, no effects). |
 | `pixie message stop`             | Removes the message and turns the built-in apps on again.                                    |
 | `pixie notify <text>`            | AWTRIX 3 only. Shows the text once. Add `--icon`, `--rtttl` (a melody), `--hold`.            |
 | `pixie apps list`                | AWTRIX 3 only. Lists the custom apps in rotation, and which ones pixie made.                 |
 | `pixie apps stop <name>`         | Removes a custom app. Apps that pixie did not make need `--force`.                           |
 | `pixie run [app]`                | AWTRIX 3 only. Interactive apps: a Desktop, Snake, a Clock face. Buttons come back to pixie (not yet verified on hardware). `--reset` after a crash. |
+| `pixie run --emulator`           | Runs the same apps in a browser emulator (← and → move; Enter, Space or ↓ selects). No clock needed. |
 | `pixie clocks`                   | Lists the clocks pixie remembers; `*` marks the default.                                     |
 | `pixie clocks forget\|rename`    | Forgets or renames a remembered clock.                                                       |
 | `pixie icons list`               | Lists the icons for `--icon`: built-in ones and yours.                                       |
-| `pixie icons show <name>`        | Prints an icon as text.                                                                      |
+| `pixie icons show <name>`        | Prints an icon as text; `--preview` plays it in the browser emulator.                        |
 | `pixie device health`            | Reads the clock (firmware, Wi-Fi, battery, memory, time) and fails if its time can be wrong. |
 | `pixie doctor [--fix]`           | Checks esptool, the `dialout` group, the USB connection, and the clocks on the network.      |
 
@@ -60,6 +62,47 @@ Until then, `pixie` runs `esptool` through `sg dialout`.
   they replace built-in icons of the same name. `--icon` also takes a file path.
 - `setup` and `device health` use the time zone of this computer. Use `--tz America/Denver` to change it.
 - `setup --awtrix3` also sets 12-hour time, MM/DD/YY dates, Fahrenheit, and Sunday as the first day.
+
+## Interactive apps (`pixie run`)
+
+`pixie run` takes over the clock while it runs: it streams frames to it,
+plays sounds, and receives the clock's button presses. Left and Right move,
+Select taps choose, and holding Select goes back to the Desktop.
+
+- **Firewall:** the clock sends its button presses to this computer on TCP
+  port 7311 (`--listen` changes it). If no button works within 15 seconds,
+  `pixie` tells you; allow the port, for example `sudo ufw allow 7311/tcp`.
+- **Ending:** Ctrl+C, or Quit on the Desktop, puts the clock back as it was.
+  A second Ctrl+C skips that.
+- **Recovery:** if `pixie` crashed or the laptop slept, run
+  `pixie run --reset`. It removes pixie's callback and turns the built-in
+  buttons on again. If even that fails, open the clock's web page
+  (`http://<clock ip>`), and in its settings clear the button callback and
+  turn the buttons back on. `pixie run --uninstall` removes everything
+  `run` ever installed.
+- `--emulator` needs no clock; the emulator page is the easiest way to try
+  apps while writing them.
+
+## Architecture
+
+`pixie` uses ports and adapters (hexagonal) with sans-IO cores. The rules are
+checked by `internal/archtest`, so a wrong import fails `go test`.
+
+```
+internal/core/      pure: frames, fonts, sprites, input, PRNG, RTTTL, GIF codec, time zones, AWTRIX requests
+internal/apps/      the apps (Desktop, Snake, Clock face): pure, deterministic, lockstep-safe
+internal/port/      interfaces for the outside world (Display, Input, Sound, Sensors, Hub, ...)
+internal/usecase/   the work: run loop and session, setup, flash, lockstep, previews
+internal/adapter/   real I/O: AWTRIX HTTP, stock firmware HTTP, esptool, button listener, emulator, config
+internal/cli/       cobra commands; the composition root wires adapters into use cases
+```
+
+An app is an Elm-style state machine (`Init`, `Update`, `View`, `TickEvery`).
+It never sees wall time, floats or I/O; randomness is seeded. Because of that,
+two copies fed the same input stream draw the same frames, which is the seam
+for networked multiplayer (`port.Hub`, interface only so far;
+`internal/usecase/lockstep` has the driver and a two-player Snake test).
+`_AGENTS/SPEC.md` has the full design, `_AGENTS/PLAN.md` the build order.
 
 ## GIFs
 
@@ -132,7 +175,7 @@ about 2 minutes.
 ## Tests
 
 ```sh
-go test ./...          # all tests, about 10 seconds
+go test -race ./...    # all tests, including the architecture rules
 go test -short ./...   # skips the end-to-end test that waits for a fake reboot
 ```
 

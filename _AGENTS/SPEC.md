@@ -1,6 +1,7 @@
 # pixie: architecture spec
 
-Status: draft, revision 6 (after review round 5, the last). Owner: Connor.
+Status: implemented (revision 6; plan steps 1–16 done, hardware checks
+H1 visual, H2, H4, H6 and a live session still open). Owner: Connor.
 Date: 2026-12-17.
 
 This spec describes how `pixie` is restructured into hexagonal (ports and
@@ -937,3 +938,8 @@ and `run --help` say button input is unverified on hardware.
    `demo`) to show them? Proposed: not now.
 2. MQTT input (§6.4) would remove the blocking callback and the reboots;
    revisit after H4.
+3. A real `port.Hub` adapter (relay server or peer-to-peer) and how a
+   session agrees on the seed and the tick rate; the lockstep driver and
+   its fake-hub test exist (`usecase/lockstep`).
+4. The emulator's message preview uses pixie's font, not the AWTRIX one;
+   embedding the AWTRIX font would make it exact.
