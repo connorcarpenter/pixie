@@ -925,7 +925,10 @@ protocol (UDP frames and button events) to a fork and replace the
 | H7 | `FIND_AWTRIX` broadcast gets a reply on port 4211 (F12). | §5.5 step 2 |
 
 Each result is recorded in this spec (§1.2 table) before the dependent
-code is merged.
+code is merged, with one exception: H4 and H6 need the user to press
+buttons, so `adapter/buttons` and `pixie run` may merge first behind
+policy B with F5/F6/F7 marked unconfirmed. Until H4/H6 pass, the README
+and `run --help` say button input is unverified on hardware.
 
 ## 12. Open questions
 

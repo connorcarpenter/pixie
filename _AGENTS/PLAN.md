@@ -1,6 +1,6 @@
 # pixie implementation plan
 
-Status: revision 4 (after review round 3). Implements `_AGENTS/SPEC.md`.
+Status: revision 5 (after review round 4). Implements `_AGENTS/SPEC.md`.
 Section references (§) are to the spec.
 
 ## 0. Ground rules
@@ -22,17 +22,20 @@ Section references (§) are to the spec.
 - **Tests**: every existing test has a destination (Appendix A). A test
   is rewritten only where Appendix A says so, with the reason.
 - **Real clock safety** (10.4.102.30, showing Nina's message):
-  - Before the first hardware check, build the current HEAD (before any
-    step) once into `/tmp/pixie-hw/pixie-orig` and save
+  - Before the first hardware check, build commit `fc896ab` from a
+    `git worktree` once into `/tmp/pixie-hw/pixie-orig` and save
     `/tmp/pixie-hw/recreate.sh`, which runs that binary:
     `pixie-orig message "I love you so much my Nina!!! <3" --icon heart
     --rainbow --effect TwinklingStars --only --ip 10.4.102.30`. This is
     the command used on 2026-12-17 (from the session transcript).
-  - Snapshots also download the bytes of every `/ICONS/*` file.
+  - Snapshots also download the bytes of every `/ICONS/*` file and of
+    every `/CUSTOMAPPS/*.json` (the saved `message` app definition). The
+    primary restore is `POST /api/custom?name=message` with the saved
+    `message.json`; `recreate.sh` is the fallback.
   - Before each check, snapshot into `/tmp/pixie-hw/<check>/before/`:
     full `/api/settings`, `/api/stats`, `/api/loop`, `/pixie.json`,
     `/pixie-run.json`, `/dev.json`, `/dev.json.pixie-bak` (each may be
-    404), and the `/ICONS` listing.
+    404), and the `/ICONS` and `/CUSTOMAPPS` listings.
   - Checks use raw HTTP requests on temporary names (`pixiehw…`), with
     `save:false` apps or notifications; they never call pixie's
     `ShowApp`/`StopApp` and never write `/pixie.json`.
@@ -227,7 +230,11 @@ Built beside `internal/device`; nothing switches yet.
 
 ## 8. Use cases and switch-over of existing commands
 
-One commit per area; each deletes the old code and its legacy entry.
+One commit per area switches callers to the new code; the six old
+packages are deleted together in 8.4. Waits (flash retry pause, setup
+reboot polling) go through `port.Time`, never `time.After`.
+`usecase/doctor` takes `SysProbe`, `Discoverer` (network check) and the
+`Flasher` port search (USB ports); its tests fake all three.
 
 1. `usecase/clocks`: target resolution (§5.5): `--ip` (never changes the
    default), `--clock`, default with 1 s `Info` timeout and `uid` match,
@@ -251,13 +258,13 @@ One commit per area; each deletes the old code and its legacy entry.
 ## 9. New one-shot commands
 
 1. `usecase/icons` (§5.6): built-ins from embedded
-   `assets/icons/*.pix`; user icons in `os.UserConfigDir()/pixie/icons/`
+   `assets/icons/*.pix`; user icons read through `UserFiles` (adapter: `os.UserConfigDir()/pixie/icons/`)
    (`.pix` or `.gif`) override by name; an `--icon` value containing `/`
    or ending in `.gif`/`.pix` is a path; `message` and `notify` resolve
    through it. `pixie icons list|show` (show prints ASCII art; it uses the
    emulator from step 14 on).
-2. `pixie apps list|stop`; `demo stop` and `message stop` become aliases.
-3. `pixie notify` (§5.8).
+2. `usecase/apps`: `pixie apps list|stop`; `demo stop` and `message stop` become aliases.
+3. `usecase/notify`: `pixie notify` (§5.8).
 4. `pixie clocks`, `clocks forget`, `clocks rename`.
 5. Run-file awareness in every AppHost command (§6.6): live run → refuse
    changes, naming the owner; leftover → one-line `--reset` hint.
@@ -295,7 +302,9 @@ One commit per area; each deletes the old code and its legacy entry.
    once and run to its end?), then two overlapping `/api/rtttl` calls.
    Records F16 and decides the sender's sound spacing; the spec's H2
    wording is updated to name both parts.
-3. `adapter/awtrixhttp` sender (§6.3) implementing `Display`, `Sound`,
+3. (`adapter/buttons` and `run` merge behind policy B with F5/F6/F7
+   unconfirmed, per spec §11.2, until step 13.)
+   `adapter/awtrixhttp` sender (§6.3) implementing `Display`, `Sound`,
    `Sensors`: priorities, mailbox, keepalive (no status, ≤ 1/s), sound
    serialisation using `core/rtttl`, an 8 fps frame cap, forced sensor reads, timeouts,
    `FrameWaiting`/`FrameDone`, `Stop` cancelling in-flight, and
@@ -362,7 +371,8 @@ summary; policy B stays.
 
 1. `adapter/emulator` (§6.8): localhost HTTP, SSE frames, keys → edges,
    Web Audio RTTTL, fixed sensors, no-op RunHost.
-2. Replace `internal/preview` (preview tests move per Appendix A); drop
+2. Replace `internal/preview`: its `Decode` and the three decode tests
+   move to `core/gifcodec` here (the rest per Appendix A); drop
    it from the legacy list.
 3. `pixie run --emulator`, `icons show` and `demo --preview` via the
    emulator, `message --preview` labelled as an approximation of the
