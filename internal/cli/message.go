@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connorcarpenter/pixie"
 	"github.com/connorcarpenter/pixie/internal/device"
-	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 // MessageApp is the AWTRIX 3 custom app that shows the message text.
@@ -131,7 +131,7 @@ func loadIcon(icon string) ([]byte, error) {
 	case "":
 		return nil, nil
 	case "heart":
-		return scene.HeartIcon()
+		return pixie.HeartIcon()
 	}
 	data, err := os.ReadFile(icon)
 	if err != nil {

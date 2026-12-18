@@ -1,6 +1,9 @@
 package font
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFonts(t *testing.T) {
 	for _, f := range []*Font{Big, Small} {
@@ -24,5 +27,13 @@ func TestFonts(t *testing.T) {
 	}
 	if w := Big.Width("HI"); w != 5+1+3 {
 		t.Errorf("Width(HI) = %d", w)
+	}
+}
+
+func TestGlyphUpperCasesLetters(t *testing.T) {
+	lower, _ := Big.Glyph('k')
+	upper, _ := Big.Glyph('K')
+	if strings.Join(lower, "") != strings.Join(upper, "") {
+		t.Error("lower-case k does not use the K glyph")
 	}
 }

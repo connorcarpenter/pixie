@@ -7,9 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/core/scene"
 	"github.com/connorcarpenter/pixie/internal/device"
 	"github.com/connorcarpenter/pixie/internal/preview"
-	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 // AppName is the AWTRIX 3 custom app that shows the demo GIF.
@@ -46,7 +47,10 @@ func demoCmd(app *App) *cobra.Command {
 				}
 				if saved {
 					s.Name = name
-					data, err = s.Encode()
+					var art scene.Art
+					if art, err = pixie.SceneArt(); err == nil {
+						data, err = s.Encode(art)
+					}
 				} else {
 					data, err = scene.WithIntro(data, "Merry Christmas "+name+"!", introMS)
 				}

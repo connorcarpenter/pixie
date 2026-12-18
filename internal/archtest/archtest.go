@@ -23,7 +23,7 @@ const Module = "github.com/connorcarpenter/pixie"
 // Legacy lists packages (relative to internal/) that predate the layers and
 // are skipped until they are retired. The list must be empty at the end.
 var Legacy = []string{
-	"scene", "tz", "health", "device", "device/devicetest", "doctor", "flash", "preview",
+	"tz", "health", "device", "device/devicetest", "doctor", "flash", "preview",
 }
 
 // Finding is one rule violation.

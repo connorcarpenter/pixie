@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/core/scene"
 	"github.com/connorcarpenter/pixie/internal/device/devicetest"
-	"github.com/connorcarpenter/pixie/internal/scene"
 )
 
 func buildPixie(t *testing.T) string {
@@ -41,7 +42,7 @@ func TestBinaryDemoShowsNamedSceneOnClock(t *testing.T) {
 	f := devicetest.NewAwtrix()
 	defer f.Close()
 	gif := filepath.Join(t.TempDir(), "robot.gif")
-	data, err := scene.RobotCoke().Encode()
+	data, err := scene.RobotCoke().Encode(mustArt(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,4 +55,13 @@ func TestBinaryDemoShowsNamedSceneOnClock(t *testing.T) {
 	if !ok || s.Name != "Katie" || f.App != "pixie" {
 		t.Errorf("scene=%+v app=%s\n%s", s, f.App, out)
 	}
+}
+
+func mustArt(t *testing.T) scene.Art {
+	t.Helper()
+	art, err := pixie.SceneArt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return art
 }

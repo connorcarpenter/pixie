@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/core/scene"
 	"github.com/connorcarpenter/pixie/internal/device"
 	"github.com/connorcarpenter/pixie/internal/device/devicetest"
 	"github.com/connorcarpenter/pixie/internal/doctor"
 	"github.com/connorcarpenter/pixie/internal/flash"
-	"github.com/connorcarpenter/pixie/internal/scene"
 	"github.com/connorcarpenter/pixie/internal/tz"
 )
 
@@ -222,7 +223,7 @@ func TestSetupFailsWhenClockRunsOtherFirmware(t *testing.T) {
 
 func writeRobot(t *testing.T) string {
 	t.Helper()
-	data, err := scene.RobotCoke().Encode()
+	data, err := scene.RobotCoke().Encode(mustArt(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,4 +441,13 @@ func TestDemoStopRefusesStockClock(t *testing.T) {
 	if err := run(app, "demo", "stop", "--ip", f.Host()); err == nil || len(f.Posts) != 0 {
 		t.Errorf("err=%v posts=%d", err, len(f.Posts))
 	}
+}
+
+func mustArt(t *testing.T) scene.Art {
+	t.Helper()
+	art, err := pixie.SceneArt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return art
 }

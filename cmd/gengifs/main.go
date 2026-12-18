@@ -8,13 +8,19 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/connorcarpenter/pixie/internal/scene"
+	"github.com/connorcarpenter/pixie"
+	"github.com/connorcarpenter/pixie/internal/core/scene"
 )
 
 // main writes every built-in scene to the gifs folder.
 func main() {
+	art, err := pixie.SceneArt()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	for file, s := range scene.Scenes() {
-		data, err := s.Encode()
+		data, err := s.Encode(art)
 		if err == nil {
 			err = os.WriteFile(filepath.Join("gifs", file), data, 0o644)
 		}
