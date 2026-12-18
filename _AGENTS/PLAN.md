@@ -1,319 +1,368 @@
 # pixie implementation plan
 
-Status: draft, revision 1. Implements `_AGENTS/SPEC.md` (revision 6).
+Status: revision 2 (after review round 1). Implements `_AGENTS/SPEC.md`.
 Section references (§) are to the spec.
 
 ## 0. Ground rules
 
-- **Branch**: `connor/pixie-additions`, remote `fork`
-  (github.com/connorcarpenter/pixie). One commit per step (or several for
-  large steps), pushed after each step.
-- **Green at every step**: `go build ./...`, `go vet ./...`,
-  `go test ./...` and (from step 3) `go test ./internal/archtest` pass
-  before each commit. No step leaves dead code paths "to be wired later"
-  unless the step says so.
-- **Moves before rewrites**: a package is first moved (imports updated,
-  tests unchanged), then changed in a later commit, so `git log --follow`
-  and review stay readable.
-- **Tests are moved, not dropped** (§10). If a test is rewritten because
-  its behaviour moved layers, the commit message names the old and new
-  test.
-- **The real clock** (10.4.102.30, `awtrix_0e3e64`) is showing Nina's
-  message (`message` app, `--only`, heart icon, rainbow,
-  TwinklingStars). Before any hardware check, snapshot `/api/settings`,
-  `/api/loop`, `/pixie.json`, `/dev.json` (may be 404) and the file list
-  of `/ICONS` into `/tmp/pixie-hw/<check>/before/`. After the check,
-  restore anything changed, compare with the snapshot, and confirm the
-  clock shows `message` again (`/api/stats` `app`). Hardware checks never
-  delete the `message` app or its icon.
-- **Checks that need someone to press buttons** (H4 press part, H6) are
-  done with the user. If the user is unavailable, the code ships with the
-  conservative choice named in the step, and the check stays listed as
-  open in the spec's §1.2.
-- **Recording results**: each hardware check's result is written into
-  the spec's §1.2 table (as a new fact or an update) in the same commit as
-  the code that depends on it.
+- **Branch**: `connor/pixie-additions`, remote `fork`. At least one
+  commit per step, pushed after each step.
+- **Green at every commit**: `go build ./...`, `go vet ./...`,
+  `go test ./...` (archtest included from step 2).
+- **Legacy list**: archtest skips the package paths on its legacy list.
+  At step 2 the list holds every existing package
+  (`internal/{scene,tz,health,device,device/devicetest,doctor,flash,preview}`;
+  `internal/cli` and `cmd/...` need no entry, §3.1 lets them import
+  anything). Each step that retires or fixes a package removes its entry
+  in the same commit. The list must be empty at step 16.
+- **New code beside old code**: new layered packages are built next to
+  the old ones; callers switch over in one commit per area; the old
+  package is then deleted in that commit. No step moves a package whose
+  dependencies have not been moved yet.
+- **Tests**: every existing test has a destination (Appendix A). A test
+  is rewritten only where Appendix A says so, with the reason.
+- **Real clock safety** (10.4.102.30, showing Nina's message):
+  - Before the first hardware check, save the exact command that recreates
+    the message in `/tmp/pixie-hw/recreate.sh`:
+    `pixie message "I love you so much my Nina!!! <3" --icon heart
+    --rainbow --effect TwinklingStars --only --ip 10.4.102.30` (flags
+    checked against the current `message` help before saving).
+  - Before each check, snapshot into `/tmp/pixie-hw/<check>/before/`:
+    full `/api/settings`, `/api/stats`, `/api/loop`, `/pixie.json`,
+    `/pixie-run.json`, `/dev.json`, `/dev.json.pixie-bak` (each may be
+    404), and the `/ICONS` listing.
+  - Checks use raw HTTP requests on temporary names (`pixiehw…`), with
+    `save:false` apps or notifications; they never call pixie's
+    `ShowApp`/`StopApp` and never write `/pixie.json`.
+  - After each check: restore what changed, take an `after/` snapshot,
+    and diff it with `before/` (ignoring live values: stats sensors,
+    uptime, RAM). Any unexpected difference: stop, restore by hand, and
+    if the message is gone run `recreate.sh`.
+  - Checks that write `/dev.json`, set `BLOCKN`, power the display off,
+    or need button presses (H1 wakeup part, H4, H6) are done only with
+    the user present. Without the user, those parts stay open and the
+    code ships with the conservative choice named in the step.
+- **Recording**: each hardware result goes into the spec's §1.2 table in
+  the commit that uses it.
 
 ## 1. Module rename
 
-1. Change `go.mod` to `module github.com/connorcarpenter/pixie`; rewrite
-   all imports (`gofmt -r` is not enough for import paths; use
-   `go mod edit -module` plus `sed` on `.go` files, then `goimports`-free
-   `gofmt -l` check).
-2. README: install line becomes
-   `go install github.com/connorcarpenter/pixie/cmd/pixie@latest`; add a
-   line saying this is a fork of bencornia/pixie.
-3. Done when: build, vet, tests pass; `grep -r bencornia/pixie --include=*.go`
-   is empty.
+1. `go mod edit -module github.com/connorcarpenter/pixie`; rewrite import
+   paths in all `.go` files (including `cmd/gengifs`, `assets.go`) with
+   `sed`; `gofmt -l .` empty; `go.sum` unchanged (only our own path
+   changes).
+2. README install line and a "fork of bencornia/pixie" line.
+3. Done when: green; `grep -rn bencornia/pixie --include=*.go` empty.
 
-## 2. Pure core: move existing pure code
+## 2. archtest
 
-Moves only; behaviour unchanged.
+1. `internal/archtest/archtest_test.go` (§3.1): parse every non-test
+   `.go` file under `internal/` with `go/parser`; resolve each file's
+   import names (aliases, dot imports); check per package path:
+   - import allowlists per tree;
+   - the closed lockstep-safe set
+     `core/{frame,font,sprite,input,appkit,prng,rtttl}` and `apps/...`;
+   - banned calls (selector on the resolved package name, or bare
+     identifier from a dot import) and `time.Local`;
+   - lockstep set + apps: no `time`/`math` imports, no `float32`/
+     `float64` idents, no float literals, no `strconv.ParseFloat`/
+     `FormatFloat`;
+   - apps: no `go`/`select` statements, no `chan` types.
+2. Rules key on path prefixes, so packages created later are covered on
+   creation.
+3. `internal/archtest/testdata/`: one tiny package per rule (violating),
+   plus a clean one; a test runs the checker on each and expects exactly
+   the listed `file:line: rule` findings.
+4. Legacy list as in §0.
+5. Done when: green on the tree; every testdata case fires as expected.
 
-1. `internal/scene` → split:
-   - `internal/core/frame`: the frame type and drawing used by scenes
-     (from `scene.go`, `art.go`), plus `Bitmap() []uint32`.
-   - `internal/core/font`: `font.go`.
-   - `internal/core/gifcodec`: `gif.go` and `heart.go`'s GIF encoding.
-   - `internal/core/scene`: the Christmas scenes.
-   Tests follow their code (`scene_test.go` split by what it tests;
-   `heart_test.go` to gifcodec).
-2. `internal/tz` → `internal/core/tz`.
-3. `internal/health` → `internal/core/health` (its pure parts; any IO in
-   it moves to `internal/usecase/health` in step 9).
-4. `internal/preview` stays where it is until step 14 (emulator).
-5. Done when: all tests pass under the new paths; no package outside
-   `cmd/` still imports `internal/scene`.
+## 3. Lockstep-safe primitives (new code)
 
-## 3. archtest
+1. `core/prng`: PCG32 XSH-RR (64-bit state, increment from seed),
+   `New(seed uint64)`, `Uint32`, `IntN` (Lemire with rejection). Golden
+   test: first 10 outputs for seeds 0, 1, 42.
+2. `core/input`: `Button` (Left, Select, Right), `Edge{Button, Down}`,
+   `Event{Kind, Button, Player int}` with kinds Press, Repeat, Release,
+   Tap, LongPress (§6.5). The tick stamp `T` lives on `Step` (§7.4), not
+   on `Event`.
+3. `core/gesture` (not lockstep-safe; the runtime uses it): §6.5 state
+   machine on int64 ms (`Feed`, `Fire`, `NextDeadline`, `Reset`), §6.5
+   constants. Table tests: tap, long press, repeat timing, two buttons
+   at once, release without press, `Reset` mid-press.
+4. `core/frame`: new `Frame` (32×8 RGB), `Color` (integer RGB), `Set`,
+   `Line`, `Rect`, `Fill`, `Blit(sprite image, x, y)`, `Text(font, …)`,
+   `Equal`, `Bitmap() []uint32`. Golden frames as text art.
+5. `core/font`: the two pixel fonts as data (copied from
+   `internal/scene/font.go`; `scene` keeps its copy until step 4).
+6. `core/sprite`: `Sprite{W, H, Frames, DelaysMs []int}`, `.pix` parser
+   (§5.6) with line-numbered errors.
+7. `core/rtttl`: parse, validate, `DurationMs`; tests from the RTTTL
+   spec examples (dotted notes, defaults, bpm bounds).
+8. `core/colorx` (not lockstep-safe): HSV rainbow and other float colour
+   math.
+9. Done when: green; archtest applies the lockstep rules to these.
 
-1. `internal/archtest/archtest_test.go`: walks `internal/` with
-   `go/parser`, builds per-file import maps (resolving aliases and dot
-   imports), and checks:
-   - the import allowlists of §3.1 per package tree;
-   - the closed lockstep-safe set (§3.1) for `core/{frame,font,sprite,
-     input,appkit,prng,rtttl}` and `apps/...`;
-   - banned calls (§3.1) via selector expressions on the resolved
-     package name, plus dot-imported bare identifiers;
-   - in the lockstep set and apps: no `float32`/`float64` identifiers, no
-     float literals, no `strconv.ParseFloat`/`FormatFloat`;
-   - in apps: no `go`, `select`, `chan`.
-   Test files are skipped. Each violation is reported as `file:line: rule`.
-2. archtest has its own tests: a `testdata/` tree of tiny violating
-   packages, each rule must fire exactly where expected, and a clean
-   package passes.
-3. Packages that don't exist yet are fine (rules apply by path prefix).
-4. Current tree: existing packages outside the layout (`internal/device`,
-   `internal/doctor`, `internal/flash`, `internal/cli`, `internal/preview`)
-   are on a temporary **legacy list** in the test, which shrinks as steps
-   land and must be empty by step 16.
-5. Done when: archtest passes on the tree and fails on each testdata case.
+## 4. Scenes on the new primitives
 
-## 4. Lockstep-safe core primitives
-
-1. `core/prng`: PCG32 (O'Neill's `pcg32` XSH-RR, 64-bit state, stream
-   from seed), `Uint32`, `IntN` (Lemire, rejection), `New(seed uint64)`.
-   Golden test: first 10 outputs for seeds 0, 1, 42 pinned.
-2. `core/input`: `Button` (Left, Select, Right), `Edge{Button, Down bool}`,
-   `Event` kinds (Press, Repeat, Tap, LongPress — §6.5) with `Button`.
-3. `core/gesture`: the §6.5 state machine on int64 ms: `Feed`, `Fire`,
-   `NextDeadline`, `Reset`. Constants: repeat delay and period, tap
-   < 600 ms, long press 600 ms (§6.5). Table tests: tap, long press,
-   repeat timing, interleaved buttons, release without press (ignored),
-   `Reset` mid-press.
-4. `core/sprite`: `Sprite{W, H, Frames []Image, DelaysMs []int}`,
-   `.pix` parser (§5.6) with line-numbered errors. `Image` is a palette
-   index grid or RGB grid with transparency, integer only.
-   `core/gifcodec` gains `Encode(Sprite)` and `Decode(bytes) (Sprite)`.
-   The heart moves to `assets/icons/heart.pix`; a test checks the
-   GIF from `.pix` is frame-for-frame identical to today's `HeartIcon()`
-   output, then `HeartIcon()` is deleted.
-5. `core/rtttl`: parse (name, defaults, notes), validate, `DurationMs`.
-   Tests from the RTTTL spec examples and edge cases (dotted, default
-   octave, bpm bounds).
-6. `core/frame` made lockstep-safe: integer-only colour helpers;
-   anything needing floats (HSV rainbow) goes to `core/colorx` (not
-   lockstep-safe).
-7. Done when: all of the above under archtest's lockstep rules.
+1. `core/gifcodec`: `Encode(Sprite or frames)`/`Decode`, comment
+   blocks, intro prepend (logic from `scene/gif.go`).
+2. `core/scene`: Christmas scenes rewritten on `core/frame`/`font`/
+   `sprite`, figure art as `assets/scenes/*.pix`, snow from `core/prng`,
+   colours from `core/colorx` (scene is not lockstep-safe).
+3. `assets/icons/heart.pix`; a test proves its GIF equals today's
+   `HeartIcon()` output frame for frame before `heart.go` is deleted.
+4. Snow uses a different RNG, so snow pixels change: `gifs/*.gif` are
+   regenerated with `cmd/gengifs`; the snow tests keep their properties
+   (loops seamlessly, stays on screen, falls down, behind text) but any
+   exact-pixel expectations are re-recorded (Appendix A).
+5. Switch `cli` and `cmd/gengifs` to `core/scene`/`gifcodec`; delete
+   `internal/scene`; drop it from the legacy list.
+6. Done when: green; README GIFs still render (checked by eye in the
+   preview).
 
 ## 5. Typed AWTRIX protocol (§5.1)
 
 1. `core/awtrix`:
-   - `Settings` (typed fields used by pixie + `Extra map[string]json.RawMessage`,
-     round-trip test proving unknown keys survive);
-   - `Stats` parse (`temp` float/absent, `hum` absent; real clock capture
-     in `testdata/stats.json`);
-   - `CustomApp`, `Notification`, `DrawCmd` (closed sum type),
+   - `Settings` and `DevConfig`, each with `Extra map[string]json.RawMessage`
+     (round-trip tests: unknown keys survive);
+   - `Stats` (temp float or absent, hum absent; real capture in
+     `testdata/stats.json`);
+   - `CustomApp`, `Notification` (with `wakeup`), `DrawCmd` sum type,
      `MarshalJSON` goldens;
-   - `PoolCost(v)` and the caps (§5.1) with a golden for a full-frame
-     `db` notification;
-   - `Request{Method, Path, ContentType, Body}` builders for every
-     endpoint pixie uses (custom, notify, dismiss, settings, stats, loop,
-     switch, reboot, rtttl, edit upload/delete, file read);
-   - `Manifest` (§5.2) and `RunFile` (§6.6) models, and pure decision
-     functions: `DecideShow`, `DecideStop` (manifest + settings → new
-     manifest + settings writes + reboot needed), `IsPixieCallback(url)`
-     (uses `net/url`), `IconPath(app, gifBytes)` (§5.3, name rules).
-   - App name validation (16 chars `[a-z0-9_-]`).
-2. Port the e2b6cfd stop-semantics tests to pure tests of
-   `DecideShow`/`DecideStop` (the old device tests stay until step 7).
-3. Done when: core/awtrix has no IO and covers every request the old
-   `device/awtrix.go` sends.
+   - `PoolCost` and caps; golden for a full-frame `db` notification;
+   - `Request` builders for every endpoint pixie uses;
+   - `Manifest`, `RunFile`, pure `DecideShow`/`DecideStop` (manifest +
+     settings → manifest + writes + reboot-needed, with the built-in-app
+     reboot rule), `IsPixieCallback` (`net/url`), `IconPath` (§5.3),
+     app name validation.
+2. Pure tests for `DecideShow`/`DecideStop` mirror the three e2b6cfd
+   scenarios plus legacy seeding.
+3. `core/stock`: form parse/build and zone table from
+   `device/stock.go`, with `TestParseFormReadsRealStockMarkup`'s data.
+4. `core/discovery`: FIND_AWTRIX bytes, reply parse, /24 enumeration
+   (from `SubnetHosts`).
+5. `core/tz`: new pure code: parse a POSIX TZ string (std/dst names,
+   offsets, `M`/`J`/`n` rules), `Offset(utc time.Time)`, and extract the
+   POSIX footer from TZif bytes. Tests: America/Denver, Europe/London,
+   Australia/Sydney (southern DST), UTC, no-DST zones, transition edges.
+6. `core/health`: `Result`, `Rating`, and pure checks from `ClockStatus`
+   + `Env` values (signal, battery, memory, zone match, time offset).
+7. Done when: green. Nothing calls these yet except tests.
 
 ## 6. Ports
 
-1. `internal/port`: `Clock`, `AppHost`, `ClockOpener`, `ClockInfo`
-   (with `Zone`), `ClockStatus`, `AppSpec`, `NoteSpec`, `Style`,
-   `DisplayFormat`, `Target`; `Display`, `Input`, `Sound`, `Sensors`,
-   `Time`, `Log`, `Rand`, `RunHost`, `Discoverer`, `ConfigStore`,
-   `Flasher`, `Hub`/`Session`. Doc comments say which spec section each
-   serves.
-2. `internal/port/porttest`: in-memory fakes for each (fake `Time` with
-   `Advance(d)` that fires timers deterministically).
-3. Done when: fakes have their own small tests (fake time ordering).
+1. `internal/port` (§4, §5.4): `Clock` (Info, Status, SetZone,
+   SetFormat), `AppHost` (ShowApp, StopApp, ListApps, Notify),
+   `ClockOpener`, `ClockInfo` (with `Zone`), `ClockStatus`, `AppSpec`,
+   `AppInfo`, `NoteSpec`, `Style`, `DisplayFormat`, `Target`; `Display`
+   (Frame, Status, Stop), `Input`, `Sound`, `Sensors`, `Time`, `Log`,
+   `Rand`, `RunHost`, `Discoverer`, `ConfigStore`, `Flasher`, `SysProbe`
+   (doctor), `TimeAPI` (health's time-service check), `Hub`/`Session`.
+2. `port/porttest`: in-memory fakes; fake `Time` with `Advance(d)`
+   firing timers in deadline order (own tests).
+3. `usecase/common`: `NeedAppHost(Clock) (AppHost, error)` and
+   `ErrNeedsAwtrix` with the flash hint.
+4. Done when: green.
 
-## 7. AWTRIX adapter
+## 7. Adapters for clocks, discovery, config, system
 
-1. Move `internal/device/devicetest` → `internal/adapter/awtrixhttp/awtrixtest`
-   and extend (§5.8): `/api/notify` (+dismiss), `/api/loop`, `/api/rtttl`,
-   `/dev.json` (404 when absent), file read/write/delete, BLOCKN in
-   settings, per-request delay, request log, 500 for oversize notify.
-2. `adapter/awtrixhttp`: `Clock`/`AppHost` over `core/awtrix`, with
-   ShowApp (hash-named icons, no reboot unless a built-in toggle changes,
-   legacy icon deletion), StopApp, ListApps, Notify. Distinguishes 404 from
-   other errors when reading files.
-3. Move the existing device tests to exercise the adapter through the
-   fake (names kept); delete `internal/device/awtrix.go`.
-4. **H3** (hash-named icons, no reboot): on the real clock, create a
-   temporary app `pixiehw`, show it with icon A, then icon B under a new
-   hash name, without reboot; observe; stop it. Record F13/H3 result. If
-   it fails, keep the reboot in ShowApp when the icon changes and record
-   that.
-5. **H5** (pool cap): push notifications of increasing size (temporary,
-   `duration: 2`), find the largest accepted; compare with `PoolCost`;
-   adjust the caps to stay ≥ 20 % under the measured limit. Record in F2.
-6. Done when: device tests pass against the adapter; H3, H5 recorded.
+Built beside `internal/device`; nothing switches yet.
 
-## 8. Stock adapter, discovery, config
+1. `adapter/awtrixhttp/awtrixtest`: copy of `devicetest` extended per
+   §5.8 (notify + dismiss, loop, rtttl, `/dev.json` with 404, file read/
+   write/delete, BLOCKN, per-request delay, request log, 500 on oversize
+   notify).
+2. `adapter/awtrixhttp`: `Clock` + `AppHost` over `core/awtrix`:
+   ShowApp (hash-named icons; legacy `/ICONS/<app>.gif` deleted; reboot
+   only when `DecideShow` says so), StopApp (deletes hash and legacy
+   icons), ListApps, Notify, SetZone, SetFormat, Info, Status; 404 vs
+   other errors.
+3. `adapter/stockhttp` + `stocktest`.
+4. `adapter/discovery`: FIND_AWTRIX broadcast on every non-virtual IPv4
+   interface (bind 4211, 1 s), and the /24 scan → `Discoverer`. Tests
+   with a loopback responder.
+5. `adapter/config`: JSON config, `flock`, atomic write; temp-dir tests
+   incl. concurrent writers.
+6. `adapter/esptool` (from `internal/flash`) and `adapter/sys` (doctor's
+   exec/group/USB/network probes from `internal/doctor`), `adapter/timeapi`
+   (health's HTTP time check).
+7. Adapter tests: ports of the device/flash/doctor tests per Appendix A.
+8. **H3** (icons): raw requests: create `pixiehwicon` with `save:false`,
+   icon file A under a hash name, `/api/switch` to it, look; upload icon
+   B under a new hash name, update the app, look (no reboot); delete
+   the app and both files; `/api/switch` back to `message`; diff. If the
+   new icon does not show, `ShowApp` keeps a reboot on icon change and
+   F13 records it.
+9. **H5** (pool cap): `pixiehw` notifications of increasing `db` size
+   with `duration: 1`; find the largest accepted; set the caps ≥ 20 %
+   under it; record in F2.
+10. **H7** (discovery): broadcast FIND_AWTRIX; record the reply in F12.
+    If none, discovery step 2 stays, documented as best-effort.
+11. Done when: green; H3, H5, H7 recorded.
 
-1. `core/stock` (from `device/stock.go`'s pure parts) and
-   `adapter/stockhttp` + `stocktest`; existing stock tests move.
-2. `core/discovery`: FIND_AWTRIX request bytes, reply parse
-   (`host` or `host:port`), /24 enumeration from given prefixes.
-3. `adapter/discovery`: UDP 4211 bind, broadcast on every non-virtual
-   IPv4 interface, 1 s collect; the /24 HTTP scan (moved from
-   `device/discover.go`). Tests: loopback fake responder.
-4. **H7**: broadcast FIND_AWTRIX from the laptop; record the reply in F12.
-   If no reply, discovery step 2 is kept but documented as best-effort.
-5. `adapter/config`: JSON at `os.UserConfigDir()/pixie/config.json`,
-   `flock` on `config.json.lock`, atomic write. Tests in a temp dir,
-   including two concurrent writers.
-6. `usecase/clocks`: target resolution (§5.5 steps 1–3, `uid` check,
-   default rules), list/forget/rename.
-7. Done when: `internal/device` is empty and deleted.
+## 8. Use cases and switch-over of existing commands
 
-## 9. Use cases for existing commands
+One commit per area; each deletes the old code and its legacy entry.
 
-1. `usecase/setup`, `usecase/demo`, `usecase/message`, `usecase/health`,
-   `usecase/doctor`, `usecase/flash` — logic moved from `internal/cli`
-   and `internal/doctor`/`internal/flash`; IO through ports
-   (`adapter/esptool` for flashing, `adapter/sys` for doctor's probes).
-2. `internal/cli` keeps only flag parsing, prompts, output, and wiring
-   (composition root).
-3. All `cli_test.go` and `cmd/pixie/main_test.go` tests keep passing
-   unchanged except for import paths.
-4. Done when: the legacy list in archtest contains only `internal/preview`.
+1. `usecase/clocks`: target resolution (§5.5): `--ip` (never changes the
+   default), `--clock`, default with 1 s `Info` timeout and `uid` match,
+   discovery (probing candidates via `ClockOpener`), the /24 fallback,
+   the several-clocks prompt (through a `Chooser` func from cli),
+   remembering a found id at a new address, becoming default after
+   success. Tests for each rule.
+2. `usecase/setup`, `usecase/demo`, `usecase/message`, `usecase/health`
+   (gathers `ClockStatus` + `Env` through ports, then `core/health`),
+   `usecase/doctor`, `usecase/flash`.
+3. `internal/cli` reduced to flags, prompts, output and wiring.
+4. Delete `internal/device`, `device/devicetest`, `internal/health`,
+   `internal/tz`, `internal/doctor`, `internal/flash`.
+5. Done when: green; legacy list holds only `internal/preview`.
 
-## 10. New one-shot commands (§5.2, §5.6, §5.8)
+## 9. New one-shot commands
 
-1. Icon registry (`usecase/icons`): built-in `assets/icons/*.pix`
-   (embedded), user dir overrides, path detection rules;
-   `pixie icons list`, `pixie icons show <name>` (prints ASCII art until
-   the emulator exists; switches to the emulator in step 14).
-2. Christmas figure art → `.pix` assets; scene tests unchanged.
-3. `pixie apps list|stop`; `demo stop`/`message stop` become aliases.
-4. `pixie notify` (§5.8).
-5. `pixie clocks`, `clocks forget`, `clocks rename`.
-6. Run-file awareness for all AppHost commands (§6.6 Crash bullets):
-   live run → refuse changes; leftover → one-line `--reset` hint.
-7. README command table updated.
-8. Done when: each command has CLI tests against the fake clock.
+1. `usecase/icons` + `pixie icons list|show` (show prints ASCII art; it
+   uses the emulator from step 14 on).
+2. `pixie apps list|stop`; `demo stop` and `message stop` become aliases.
+3. `pixie notify` (§5.8).
+4. `pixie clocks`, `clocks forget`, `clocks rename`.
+5. Run-file awareness in every AppHost command (§6.6): live run → refuse
+   changes, naming the owner; leftover → one-line `--reset` hint.
+6. README command table.
+7. Done when: CLI tests for each command against the fake clock.
 
-## 11. appkit and apps
+## 10. Apps
 
-1. `core/appkit`: `App`, `Msg` types, `Effect` types, `Info`
-   (`New(seed, saved)`), `Registry` (§7.1).
-2. `apps/snake` (§7.3) with: scripted play tests (eat, turn, queued turn,
-   self-collision, win on a tiny board, pause), speed curve test,
-   determinism tests (§7.4).
-3. `apps/desktop` (§7.2) with Quit door icon; tests: wrap, launch effect,
-   resumed state, entries list.
-4. `apps/clockface` (§7.5): WallTime display, Select shows sensors 3 s.
-5. `usecase/run/loopcore`: the app host logic independent of IO — app
-   stack (Desktop → app → back), hint (§7.2), tick numbering, long-press
-   back, Exit, Store → ConfigStore. Tests with fake time and scripted
-   input.
-6. Done when: apps pass archtest's lockstep rules and their tests.
+1. `core/appkit`: `App`, `Msg`, `Effect`, `Info` (`New(seed, saved)`),
+   `Registry` (§7.1).
+2. `apps/snake` (§7.3): scripted tests (eat, turn, queued turn, self
+   collision, win on a tiny board, pause), speed curve, determinism
+   (§7.4).
+3. `apps/desktop` (§7.2) with the Quit door icon (`assets/icons/door.pix`).
+4. `apps/clockface` (§7.5): receives `WallTime{H, M, S}` already
+   converted; the runtime computes it with `core/tz` from
+   `ClockInfo.Zone` (apps cannot import `core/tz`).
+5. `usecase/run` loop core (no IO): app stack (Desktop → app → back),
+   the "hold OK = back" hint, tick numbering from 0 per launch/resume,
+   long-press back, `Exit`, `Store` → `ConfigStore`, WallTime and
+   Sensors only to non-deterministic apps. Tests with fake time.
+6. Done when: green; apps under archtest's lockstep rules.
 
-## 12. Runtime: sender, listener, run use case
+## 11. Runtime adapters
 
-1. **H1** and **H2-sound** before writing the sender: on the real clock,
-   push a temporary 8 fps animation as `stack:false` notifications
-   (`wakeup:true`, 3 s duration) for 20 s; observe flicker/transition;
-   measure fps on `/api/notify`; stop and time the return to `message`;
-   play two overlapping `/api/rtttl` melodies to confirm the second
-   waits or cuts (decides the 50 ms gap rule). Record F14/H1, F16. If H1
-   fails, stop and update the spec (fallback in §6.2) before continuing.
-2. `adapter/awtrixhttp` sender (§6.3): priorities, mailbox, sound
-   serialisation with `core/rtttl` durations, sensors cadence, keepalive,
-   timeouts, `FrameWaiting`/`FrameDone`, `Stop`. Tests with the fake
-   clock's per-request delay: priority order, mailbox replacement,
-   keepalive cadence, no status for keepalive, forced sensor read,
-   timeout behaviour, stop cancels in-flight.
-3. `adapter/buttons`: listener (§6.4): bind routed address, token path,
-   source-IP check, 64-byte limit, 64-edge buffer with overflow reset,
-   `/alive`. Tests: wrong token, wrong IP, oversize body, overflow,
-   alive.
+1. **H1** (part without the user): `pixiehw` notifications at 8 fps,
+   `stack:false`, 3 s duration, `wakeup:true`, for 20 s: observe flicker,
+   transitions, sound; measure fps on `/api/notify`; stop and time the
+   return to `message`. Record F14 and H1. If H1 fails, stop; amend the
+   spec (§6.2 fallback) and this plan before step 11.3.
+2. **H2** as in the spec, plus the sound rule: send a notification with
+   `rtttl` replaced by another frame 100 ms later (does the sound play
+   once and run to its end?), then two overlapping `/api/rtttl` calls.
+   Records F16 and decides the sender's sound spacing; the spec's H2
+   wording is updated to name both parts.
+3. `adapter/awtrixhttp` sender (§6.3) implementing `Display`, `Sound`,
+   `Sensors`: priorities, mailbox, keepalive (no status, ≤ 1/s), sound
+   serialisation using `core/rtttl`, forced sensor reads, timeouts,
+   `FrameWaiting`/`FrameDone`, `Stop` cancelling in-flight, and
+   re-resolving the clock's address after 2 s of failed pushes (via a
+   `Resolve` callback the use case supplies; success resets the 5 s exit
+   timer and updates the listener's source-IP check). Tests with the
+   fake clock's delays.
 4. `adapter/awtrixhttp` `RunHost` (direct client).
-5. `adapter/systime`, `adapter/rand` (crypto/rand).
-6. **H4** and **H6** with the user: install a callback to the laptop
-   (backup `/dev.json` first), reboot, have the user press each button
-   (confirm `state=1` = press and the names), then stop the listener and
-   have the user press again to measure the stall (also with firewalld
-   blocking the port); BLOCKN on: user tries long/double Select and
-   a 600–1000 ms hold; reboot and confirm BLOCKN persisted; restore
-   everything. Record F5/F6/F7 results; choose install policy A or B
-   (§6.4). Without the user: policy B (install and remove each session).
-7. `usecase/run`: start sequence, restore, `--reset`, `--uninstall`,
-   input check, liveness, the loop (§6.7) wired to loopcore. Tests with
-   port fakes and fake time: happy path; each start step failing (restore
-   undoes exactly what was done); start race read-back; leftover with
-   phase running needs confirmation; no TTY → error; restore partial
-   failure keeps the run file; second Ctrl+C; 5 s push failure exit;
-   stall pause stops ticks but not input; TickEvery re-read.
-8. `pixie run` CLI wiring.
-9. Done when: all tests pass; `pixie run --emulator` is not yet
-   available (step 14).
+5. `adapter/buttons` (§6.4) with tests (token, IP, size, overflow
+   reset, `/alive`).
+6. `adapter/systime`, `adapter/rand`.
+7. Done when: green.
 
-## 13. Real-clock run
+## 12. `pixie run`
 
-1. With the user: `pixie run` on the real clock; play Snake to a death,
-   use the Desktop, open the Clock face, Quit. Then `kill -9` a run and
-   confirm the display recovers ≤ 3 s and `pixie run --reset` restores
-   the buttons. Confirm Nina's `message` is showing afterwards.
-2. Fix anything found; note results in the spec where they change facts.
-3. Without the user: run the same session non-interactively with the
-   input check skipped by a hidden test flag (`--no-input-check`, not in
-   help) to verify display, restore and crash recovery; button behaviour
-   stays open.
+1. `usecase/run` start, restore, `--reset`, `--uninstall`, input check
+   (prints the firewall hint on timeout), liveness, "If pixie crashes…"
+   line, loop wiring. Install policy is a parameter, default **B** until
+   H4 says otherwise.
+2. Tests with port fakes and fake time: happy path; each start step
+   failing (restore undoes exactly what was done); start race read-back
+   (both read-backs); leftover in phase `running` needs confirmation and
+   fails without a TTY; restore partial failure keeps the run file;
+   second Ctrl+C; 5 s push-failure exit; stall pause stops ticks not
+   input; `TickEvery` re-read; `--reset` with a run file, with no run file
+   and a pixie callback, and with neither (changes nothing); `--uninstall`
+   refusing a live run.
+3. CLI: `pixie run [app] --ip --clock --emulator --listen --yes`,
+   `--reset`, `--uninstall`.
+4. Done when: green.
+
+## 13. Real-clock checks with the user
+
+Only with the user present. If the user is not available, skip this step
+and list H1-wakeup, H4, H6 and the live session as open in the final
+summary; policy B stays.
+
+1. **H1 wakeup**: user double-presses Select to turn the display off;
+   push `wakeup:true` frames; confirm they show; user turns the display
+   back on; diff.
+2. **H4/H6**:
+   1. Snapshot; back up `/dev.json` (or record 404).
+   2. Write `button_callback` to the laptop listener; reboot; user presses
+      each button (records names and that `state=1` is press).
+   3. Stop the listener; user presses; measure the stall; repeat with
+      firewalld blocking the port.
+   4. Set BLOCKN; user tries long Select, double Select, a 600–1000 ms
+      hold; reboot; confirm BLOCKN persisted.
+   5. Restore in this order: `/dev.json` from backup (or delete it if it
+      was 404); reboot; verify `button_callback` matches the snapshot;
+      set BLOCKN to its snapshot value; verify `app == message`; diff.
+   6. Record F5, F6, F7; choose policy A or B; update the default.
+3. **Live session**: `pixie run`; Desktop, Snake to a death, Clock face,
+   Quit. Then start again and `kill -9` it: display recovers ≤ 3 s;
+   `pixie run --reset` restores buttons. Diff with the snapshot.
+4. Fix what is found; record results.
 
 ## 14. Emulator
 
-1. `adapter/emulator` (§6.8): HTTP server on localhost, SSE frames,
-   key → edges, Web Audio RTTTL, fixed sensors; implements Display,
-   Input, Sound, Sensors, and a no-op RunHost.
-2. Replace `internal/preview` with an emulator mode (GIF preview);
-   preview tests move.
-3. `pixie run --emulator`, `pixie icons show` via emulator,
-   `message --preview`.
-4. Tests: SSE stream emits frames; key posts produce edges.
-5. Done when: archtest legacy list is empty.
+1. `adapter/emulator` (§6.8): localhost HTTP, SSE frames, keys → edges,
+   Web Audio RTTTL, fixed sensors, no-op RunHost.
+2. Replace `internal/preview` (preview tests move per Appendix A); drop
+   it from the legacy list.
+3. `pixie run --emulator`, `icons show` and `demo --preview` via the
+   emulator, `message --preview` labelled as an approximation of the
+   AWTRIX font.
+4. Tests: SSE emits frames; key posts produce edges.
 
-## 15. Multiplayer seam check
+## 15. Multiplayer seam
 
-1. A test-only lockstep harness in `usecase/run` tests: two Snake
-   instances with the same seed fed the same `Step` stream through a fake
-   `Hub` produce identical frames for 500 ticks.
-2. No real network Hub this round (spec non-goal).
+Test-only lockstep harness: two Snake instances, same seed, same `Step`
+stream through a fake `Hub`, identical frames for 500 ticks.
 
 ## 16. Finish
 
-1. README: architecture section (layers, link to spec), `run` docs,
-   firewall note, recovery (`--reset`, web UI), fork note.
-2. Spec: all hardware results recorded; status "implemented"; open
-   questions updated.
-3. `go test -race ./...` passes.
-4. Archtest legacy list empty; `internal/device`, `internal/scene`,
-   `internal/preview`, `internal/doctor`, `internal/flash`,
-   `internal/health`, `internal/tz` gone.
-5. Final push; summary to the user with any open hardware checks.
+1. README: architecture, `run`, firewall note, recovery (`--reset`, web
+   UI), fork note.
+2. Spec: hardware results recorded; status "implemented"; open questions
+   updated.
+3. `go test -race ./...` green; legacy list empty.
+4. Final push; summary to the user, with any open hardware checks.
+
+## Appendix A. Where existing tests go
+
+| Test (current file) | Destination | Change |
+|---|---|---|
+| `TestIdentifyAwtrix`, `TestIdentifyStock`, `TestIdentifyOtherWebServer` (device) | `adapter/awtrixhttp`/`stockhttp` `Info` tests + `usecase/clocks` | moved |
+| `TestDiscoverReturnsOnlyClocks` | `usecase/clocks` (probing with fake opener) | moved |
+| `TestSubnetHostsSkipsNetworkAndBroadcast` | `core/discovery` | moved |
+| `TestSetTimeKeepsOtherConfig` | `adapter/awtrixhttp` `SetZone` | moved |
+| `TestShowAppUploadsSavesTurnsOffRotationRebootsAndSwitches` | `adapter/awtrixhttp` as `TestShowAppUploadsHashIconSavesTurnsOffRotationAndSwitches` | rewritten: no reboot for icons (§5.3) |
+| `TestRebootSucceedsWhenClockRestartsBeforeBodyArrives`, `TestRebootReportsHTTPErrors`, `TestPostJSONReportsHTTPErrors`, `TestWaitForGivesUpWhenContextEnds` | `adapter/awtrixhttp` | moved |
+| `TestStockSaveSettingsKeepsOtherValues` | `adapter/stockhttp` | moved |
+| `TestParseFormReadsRealStockMarkup`, `TestStockZone` | `core/stock` | moved |
+| `TestStopKeepsOtherOnlyAppAlone`, `TestStopOfSharedAppLeavesSettingsAlone`, `TestStopOnClockWithoutManifestTurnsAppsOn` | `adapter/awtrixhttp` (end to end) + pure twins in `core/awtrix` | moved |
+| health tests (`TestAwtrixHealthy`, `TestAwtrixWrongZoneAndNoServerFail`, `TestStockHealthyAndTimeServiceDown`, `TestStockWrongOffsetFails`) | `usecase/health` with fakes | rewritten: IO behind ports, same expectations |
+| `TestRatings` | `core/health` | moved |
+| tz tests | `adapter/sys` (reading zone files) + `core/tz` (footer extraction) | split |
+| scene font/figure/layout/text/encode/comments/intro/banner/builtin/art/cocoa tests | `core/font`, `core/scene`, `core/gifcodec` | moved |
+| `TestSnowLoopsSeamlesslyAndStaysOnScreen`, `TestSnowFallsDown`, `TestSnowIsBehindText`, `TestFramesScrollInFromRightAndLeaveBlank` | `core/scene` | properties kept; any exact pixels re-recorded (new RNG) |
+| `TestHeartIcon` | `core/gifcodec` (heart.pix equals old output) | rewritten |
+| flash tests (`internal/flash`) | `adapter/esptool` | moved |
+| doctor tests (`internal/doctor`) | `usecase/doctor` + `adapter/sys` | split along the port |
+| preview tests | `adapter/emulator` | moved |
+| `cli_test.go` (all) | stay in `internal/cli` | import paths; `TestDemoWithNameRendersSavedSceneAndShowsIt` and `TestDemoStopRemovesAppAndGIFAndRestoresRotation` rewritten for hash icon paths and no icon reboot (§5.3) |
+| `cmd/pixie/main_test.go` | unchanged | — |
